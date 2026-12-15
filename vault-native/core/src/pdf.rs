@@ -213,6 +213,7 @@ pub fn extract_document_text(path: &str, mime: &str) -> Option<String> {
     if page_count <= 0 {
         return None;
     }
+    let is_pdf = mime.contains("pdf");
     let mut out = String::new();
     for page in 0..page_count {
         if let Ok(text) = handle.extract_text(page) {
@@ -221,9 +222,13 @@ pub fn extract_document_text(path: &str, mime: &str) -> Option<String> {
                 out.push('\n');
             }
         }
-        // Matches Android's PdfDocumentProcessor: a `[PAGE=N]` marker after each
-        // page lets search_with_all_matches enumerate per-page matches.
-        out.push_str(&format!("[PAGE={}]\n", page + 1));
+        // PDFs use stable page numbers; reflowable formats use section markers so
+        // viewer navigation can target sections.
+        if is_pdf {
+            out.push_str(&format!("[PAGE={}]\n", page + 1));
+        } else {
+            out.push_str(&format!("[SECTION={}]\n", page + 1));
+        }
     }
     if out.trim().is_empty() {
         None
