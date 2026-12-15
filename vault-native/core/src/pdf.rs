@@ -24,6 +24,20 @@ pub struct PdfPageRender {
     pub height: i32,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfRect {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfPageSize {
+    pub width: f32,
+    pub height: f32,
+}
+
 struct SendDocument(MuPdfDocument);
 
 unsafe impl Send for SendDocument {}
@@ -138,6 +152,45 @@ impl PdfHandle {
 
         page.text(TextExtractOptions::default())
             .map_err(|e| PdfError::ExtractFailed { msg: e.to_string() })
+    }
+
+    pub fn page_size(&self, page_index: i32) -> Result<PdfPageSize, PdfError> {
+        let guard = self.doc.lock().map_err(|_| PdfError::LockFailed)?;
+        let page = guard
+            .0
+            .load_page(page_index)
+            .map_err(|e| PdfError::LoadPageFailed { msg: e.to_string() })?;
+        let bounds = page
+            .bounds()
+            .map_err(|e| PdfError::QueryFailed { msg: e.to_string() })?;
+        Ok(PdfPageSize {
+            width: bounds.width(),
+            height: bounds.height(),
+        })
+    }
+
+    /// Find text matches on a page, returning bounding rectangles in PDF page coordinates.
+    pub fn search_page(&self, page_index: i32, needle: String, hit_max: i32) -> Result<Vec<PdfRect>, PdfError> {
+        let guard = self.doc.lock().map_err(|_| PdfError::LockFailed)?;
+        let page = guard
+            .0
+            .load_page(page_index)
+            .map_err(|e| PdfError::LoadPageFailed { msg: e.to_string() })?;
+        let max = if hit_max <= 0 { 500 } else { hit_max as u32 };
+        let quads = page
+            .search(&needle, max)
+            .map_err(|e| PdfError::QueryFailed { msg: e.to_string() })?;
+        let mut rects = Vec::new();
+        for i in 0..quads.len() {
+            if let Some(q) = quads.get(i) {
+                let x0 = q.ul.x.min(q.ur.x).min(q.ll.x).min(q.lr.x);
+                let y0 = q.ul.y.min(q.ur.y).min(q.ll.y).min(q.lr.y);
+                let x1 = q.ul.x.max(q.ur.x).max(q.ll.x).max(q.lr.x);
+                let y1 = q.ul.y.max(q.ur.y).max(q.ll.y).max(q.lr.y);
+                rects.push(PdfRect { x0, y0, x1, y1 });
+            }
+        }
+        Ok(rects)
     }
 }
 

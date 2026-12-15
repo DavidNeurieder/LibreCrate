@@ -2,6 +2,7 @@ package com.librecrate.app.ui.viewer
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Box
@@ -23,11 +24,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -68,6 +71,8 @@ fun PdfViewer(
     initialPage: Int = 0,
     onPageChanged: (Int) -> Unit = {},
     pdfPreferences: PdfPreferences = PdfPreferences(),
+    highlightQuery: String = "",
+    highlightPage: Int = -1,
 ) {
     val context = LocalContext.current
     val reader = remember { PdfDocumentReader(file.absolutePath) }
@@ -86,6 +91,18 @@ fun PdfViewer(
 
     var scale by remember { mutableFloatStateOf(1f) }
     var translationX by remember { mutableFloatStateOf(0f) }
+
+    var highlightRects by remember { mutableStateOf<List<PdfDocumentReader.PageHighlight>>(emptyList()) }
+    val highlightPageIndex = highlightPage - 1
+    LaunchedEffect(highlightQuery, highlightPageIndex, pageCount) {
+        if (highlightQuery.isBlank() || highlightPageIndex < 0) {
+            highlightRects = emptyList()
+        } else {
+            highlightRects = withContext(Dispatchers.IO) {
+                reader.searchPageRects(highlightPageIndex, highlightQuery)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (pageCount <= 0) {
@@ -209,17 +226,37 @@ fun PdfViewer(
                             androidx.compose.ui.graphics.Color.White
                         }
 
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "Page ${index + 1}",
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
                                 .background(pageBg)
-                                .clearAndSetSemantics { },
-                            contentScale = pageContentScale,
-                            colorFilter = pageColorFilter,
-                        )
+                        ) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "Page ${index + 1}",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clearAndSetSemantics { },
+                                contentScale = pageContentScale,
+                                colorFilter = pageColorFilter,
+                            )
+                            if (index == highlightPageIndex && highlightRects.isNotEmpty()) {
+                                Canvas(modifier = Modifier.matchParentSize()) {
+                                    val c = androidx.compose.ui.graphics.Color(1f, 0.92f, 0.23f, 0.35f)
+                                    highlightRects.forEach { r ->
+                                        drawRect(
+                                            color = c,
+                                            topLeft = Offset(r.left * size.width, r.top * size.height),
+                                            size = Size(
+                                                ((r.right - r.left) * size.width).coerceAtLeast(0f),
+                                                ((r.bottom - r.top) * size.height).coerceAtLeast(0f),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Box(
                             modifier = Modifier

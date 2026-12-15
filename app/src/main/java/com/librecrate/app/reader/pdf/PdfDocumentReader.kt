@@ -34,6 +34,8 @@ class PdfDocumentReader(filePath: String) : DocumentReader {
         return ReaderLocation(pageIndex = 0)
     }
 
+    data class PageHighlight(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
     fun renderPageBitmap(pageIndex: Int, targetWidthPx: Int? = null): Bitmap {
         val target = targetWidthPx ?: 0
         val rendered = handle.renderPage(pageIndex, target)
@@ -44,6 +46,25 @@ class PdfDocumentReader(filePath: String) : DocumentReader {
         bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rendered.data))
         compositeOverWhite(bitmap)
         return bitmap
+    }
+
+    fun searchPageRects(pageIndex: Int, query: String): List<PageHighlight> {
+        if (query.isBlank()) return emptyList()
+        return try {
+            val pageSize = handle.pageSize(pageIndex)
+            if (pageSize.width <= 0f || pageSize.height <= 0f) return emptyList()
+            handle.searchPage(pageIndex, query, 200).map {
+                // Normalize to [0,1] page coordinates for rendering overlay.
+                PageHighlight(
+                    left = (it.x0 / pageSize.width).coerceIn(0f, 1f),
+                    top = (it.y0 / pageSize.height).coerceIn(0f, 1f),
+                    right = (it.x1 / pageSize.width).coerceIn(0f, 1f),
+                    bottom = (it.y1 / pageSize.height).coerceIn(0f, 1f),
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     override suspend fun renderPage(pageIndex: Int, config: RenderConfig): RenderedPage {

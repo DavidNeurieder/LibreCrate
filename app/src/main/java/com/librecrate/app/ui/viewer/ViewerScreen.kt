@@ -453,13 +453,15 @@ fun ViewerScreen(
                     val doc = document!!
                     val file = decryptedFile!!
                     when (viewModel.getDocumentType()) {
-                        DocumentType.PDF -> androidx.compose.runtime.key(jumpPage) {
+                        DocumentType.PDF -> androidx.compose.runtime.key(jumpPage, inDocQuery) {
                             PdfViewer(
                                 file = file,
                                 document = doc,
                                 initialPage = if (jumpPage >= 0) jumpPage else doc.currentPage,
                                 onPageChanged = viewModel::saveReadingPosition,
                                 pdfPreferences = pdfPreferences.value,
+                                highlightQuery = inDocQuery,
+                                highlightPage = if (jumpPage >= 0) jumpPage + 1 else -1,
                             )
                         }
                         DocumentType.EPUB -> {
