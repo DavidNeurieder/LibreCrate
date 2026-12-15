@@ -6,11 +6,10 @@ import androidx.compose.runtime.LaunchedEffect
 /**
  * Decisions for the unlock/session UI.
  *
- * The vault locks whenever the app leaves the foreground (see
- * `LibreCrateApplication`): the session master key is zeroized and the SQLCipher
- * connection is closed. Coming back therefore has to ask for the password again,
- * even though `MainActivity` is reused (`launchMode="singleTop"`) and would
- * otherwise stay on the library screen with a closed vault.
+ * A session is "unlocked" only when the master key is present in memory.
+ * That key is lost on process death (e.g. after switching Android profiles or
+ * when the system reclaims the app), so the app must prompt for the password
+ * again before showing vault data.
  */
 object SessionRouting {
 
@@ -22,27 +21,28 @@ object SessionRouting {
     }
 
     /**
-     * Whether returning to the foreground must show the unlock screen again.
-     * `sessionLocked` is set when the vault is torn down and cleared once it is
-     * opened again, so this is only true for a *previously unlocked* session.
+     * Whether the unlock screen must be shown.
+     *
+     * True when a password is configured but either the session key is missing
+     * (process death / fresh start) or the session was explicitly locked.
      */
-    fun shouldPromptForPassword(isPasswordSet: Boolean, sessionLocked: Boolean): Boolean =
-        isPasswordSet && sessionLocked
+    fun needsUnlock(isPasswordSet: Boolean, hasSessionKey: Boolean, sessionLocked: Boolean): Boolean =
+        isPasswordSet && (!hasSessionKey || sessionLocked)
 }
 
 /**
- * Re-asks for the password when the app returns to the foreground after the
- * vault locked itself in the background.
+ * Sends the user to the unlock screen when the vault session is not usable.
  */
 @Composable
 fun PromptForPasswordOnRelock(
     isReady: Boolean,
     sessionLocked: Boolean,
     isPasswordSet: () -> Boolean,
+    hasSessionKey: () -> Boolean,
     onPrompt: () -> Unit,
 ) {
     LaunchedEffect(isReady, sessionLocked) {
-        if (isReady && SessionRouting.shouldPromptForPassword(isPasswordSet(), sessionLocked)) {
+        if (isReady && SessionRouting.needsUnlock(isPasswordSet(), hasSessionKey(), sessionLocked)) {
             onPrompt()
         }
     }

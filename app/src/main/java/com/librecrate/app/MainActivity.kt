@@ -64,17 +64,17 @@ class MainActivity : ComponentActivity() {
                         )
                         isReady = true
                     }
-                    // The vault locks when the app leaves the foreground. The
-                    // Activity is reused on return (launchMode="singleTop"), so
-                    // explicitly send the user back to the unlock screen instead
-                    // of leaving the library visible with a closed vault.
+                    // The session key lives only in memory. After process death (e.g.
+                    // Android profile/user switch) the nav back stack can be restored
+                    // to the library while the vault is closed and empty — force unlock.
                     PromptForPasswordOnRelock(
                         isReady = isReady,
                         sessionLocked = sessionLocked,
                         isPasswordSet = { app.encryptionManager.isPasswordSet() },
+                        hasSessionKey = { app.encryptionManager.getMasterKeyForSession() != null },
                         onPrompt = {
                             navController.navigate(Routes.UNLOCK) {
-                                popUpTo(navController.graph.id)
+                                popUpTo(navController.graph.id) { inclusive = true }
                                 launchSingleTop = true
                             }
                         },

@@ -10,8 +10,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * With the new behavior the vault is not locked on background/screen-off;
- * only when the app is closed (process killed) is authentication required again.
+ * Verifies the unlock prompt is shown whenever the vault session is not usable.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -29,6 +28,7 @@ class SessionPromptTest {
                 isReady = true,
                 sessionLocked = locked.value,
                 isPasswordSet = { true },
+                hasSessionKey = { true },
                 onPrompt = { prompts.add("prompt") },
             )
         }
@@ -46,11 +46,28 @@ class SessionPromptTest {
                 isReady = true,
                 sessionLocked = false,
                 isPasswordSet = { true },
+                hasSessionKey = { true },
                 onPrompt = { prompts.add("prompt") },
             )
         }
         composeTestRule.waitForIdle()
         assertEquals(0, prompts.size)
+    }
+
+    @Test
+    fun `prompts when session key is missing after process death`() {
+        val prompts = mutableListOf<String>()
+        composeTestRule.setContent {
+            PromptForPasswordOnRelock(
+                isReady = true,
+                sessionLocked = false,
+                isPasswordSet = { true },
+                hasSessionKey = { false },
+                onPrompt = { prompts.add("prompt") },
+            )
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(1, prompts.size)
     }
 
     @Test
@@ -62,6 +79,7 @@ class SessionPromptTest {
                 isReady = true,
                 sessionLocked = locked.value,
                 isPasswordSet = { false },
+                hasSessionKey = { false },
                 onPrompt = { prompts.add("prompt") },
             )
         }
@@ -80,6 +98,7 @@ class SessionPromptTest {
                 isReady = ready.value,
                 sessionLocked = locked.value,
                 isPasswordSet = { true },
+                hasSessionKey = { false },
                 onPrompt = { prompts.add("prompt") },
             )
         }

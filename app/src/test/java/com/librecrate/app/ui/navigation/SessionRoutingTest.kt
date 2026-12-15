@@ -43,16 +43,47 @@ class SessionRoutingTest {
 
     @Test
     fun `a locked session with a password must prompt again`() {
-        assertTrue(SessionRouting.shouldPromptForPassword(isPasswordSet = true, sessionLocked = true))
+        assertTrue(
+            SessionRouting.needsUnlock(
+                isPasswordSet = true,
+                hasSessionKey = false,
+                sessionLocked = true,
+            ),
+        )
     }
 
     @Test
-    fun `an unlocked session must not prompt`() {
-        assertFalse(SessionRouting.shouldPromptForPassword(isPasswordSet = true, sessionLocked = false))
+    fun `missing session key after process death must prompt again`() {
+        // Regression: after profile/user switch the process can die and the nav
+        // back stack may be restored to the library with no open vault.
+        assertTrue(
+            SessionRouting.needsUnlock(
+                isPasswordSet = true,
+                hasSessionKey = false,
+                sessionLocked = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `an unlocked session with a live key must not prompt`() {
+        assertFalse(
+            SessionRouting.needsUnlock(
+                isPasswordSet = true,
+                hasSessionKey = true,
+                sessionLocked = false,
+            ),
+        )
     }
 
     @Test
     fun `no password means nothing to prompt for`() {
-        assertFalse(SessionRouting.shouldPromptForPassword(isPasswordSet = false, sessionLocked = true))
+        assertFalse(
+            SessionRouting.needsUnlock(
+                isPasswordSet = false,
+                hasSessionKey = false,
+                sessionLocked = true,
+            ),
+        )
     }
 }
