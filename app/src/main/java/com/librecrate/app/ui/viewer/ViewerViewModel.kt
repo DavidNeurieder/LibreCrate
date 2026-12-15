@@ -129,6 +129,56 @@ class ViewerViewModel @JvmOverloads constructor(
         val mime = _document.value?.mimeType ?: return DocumentType.UNKNOWN
         return DocumentType.fromMimeType(mime)
     }
+
+    // --- In-document search (segment/location aware) ---
+    data class InDocumentHit(val pageNumber: Int, val snippet: String, val locationLabel: String)
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+    private val _searchHits = MutableStateFlow<List<InDocumentHit>>(emptyList())
+    val searchHits: StateFlow<List<InDocumentHit>> = _searchHits.asStateFlow()
+    private val _currentHitIndex = MutableStateFlow(0)
+    val currentHitIndex: StateFlow<Int> = _currentHitIndex.asStateFlow()
+
+    fun searchInDocument(query: String) {
+        _searchQuery.value = query
+        val docId = _document.value?.id ?: return
+        if (query.length < 2) {
+            _searchHits.value = emptyList()
+            _currentHitIndex.value = 0
+            return
+        }
+        viewModelScope.launch {
+            val hits = withContext(ioDispatcher) { vault.searchDocumentHits(docId, query) }
+            _searchHits.value = hits.map {
+                InDocumentHit(
+                    pageNumber = it.pageNumber ?: 0,
+                    snippet = it.snippet,
+                    locationLabel = it.locationLabel,
+                )
+            }
+            _currentHitIndex.value = 0
+        }
+    }
+
+    fun nextHit() {
+        val size = _searchHits.value.size
+        if (size == 0) return
+        _currentHitIndex.value = (_currentHitIndex.value + 1) % size
+    }
+
+    fun prevHit() {
+        val size = _searchHits.value.size
+        if (size == 0) return
+        _currentHitIndex.value = (_currentHitIndex.value - 1 + size) % size
+    }
+
+    fun clearSearch() {
+        _searchQuery.value = ""
+        _searchHits.value = emptyList()
+        _currentHitIndex.value = 0
+    }
+
     override fun onCleared() {
         super.onCleared()
         cleanupTempFiles()

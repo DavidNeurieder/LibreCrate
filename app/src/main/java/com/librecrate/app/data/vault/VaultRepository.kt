@@ -33,6 +33,8 @@ class VaultRepository(private val context: Context) {
             File(dbPath).parentFile?.mkdirs()
             handle = DbHandle.createEncrypted(dbPath, masterKey)
             refreshAll()
+            // Best-effort: build per-location search segments for legacy indexed docs.
+            backfillSearchSegments()
             true
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "Failed to open DB", e)

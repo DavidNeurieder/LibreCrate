@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Edit
@@ -79,6 +80,11 @@ fun ViewerScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
     var showPdfSettingsDialog by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
+    var inDocQuery by remember { mutableStateOf("") }
+    val searchHits by viewModel.searchHits.collectAsState()
+    val currentHitIndex by viewModel.currentHitIndex.collectAsState()
+    var jumpPage by remember { mutableStateOf(targetPage) }
     val context = LocalContext.current
     val pdfPreferences = remember { mutableStateOf(PdfPreferencesStore.load(context)) }
     if (showInfoDialog && document != null) {
@@ -131,6 +137,69 @@ fun ViewerScreen(
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
                     Text("Cancel")
+                }
+            },
+        )
+    }
+    if (showSearchDialog && document != null) {
+        AlertDialog(
+            onDismissRequest = { showSearchDialog = false },
+            title = { Text("Find in document") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = inDocQuery,
+                        onValueChange = {
+                            inDocQuery = it
+                            viewModel.searchInDocument(it)
+                        },
+                        label = { Text("Search text") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (inDocQuery.length >= 2) {
+                        Text("${searchHits.size} match(es)", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    searchHits.take(30).forEachIndexed { index, hit ->
+                        val selected = index == currentHitIndex
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    jumpPage = if (hit.pageNumber > 0) hit.pageNumber - 1 else 0
+                                    showSearchDialog = false
+                                }
+                                .padding(vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = hit.locationLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = hit.snippet,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSearchDialog = false }) { Text("Close") }
+            },
+            dismissButton = {
+                if (searchHits.isNotEmpty()) {
+                    TextButton(onClick = {
+                        val next = (currentHitIndex + 1) % searchHits.size
+                        viewModel.nextHit()
+                        val hit = searchHits.getOrNull(next)
+                        if (hit != null) jumpPage = if (hit.pageNumber > 0) hit.pageNumber - 1 else 0
+                    }) { Text("Next") }
                 }
             },
         )
@@ -294,6 +363,11 @@ fun ViewerScreen(
                                 leadingIcon = { Icon(Icons.Filled.Info, null) },
                             )
                             DropdownMenuItem(
+                                text = { Text("Find in document") },
+                                onClick = { showMore = false; showSearchDialog = true },
+                                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Rename") },
                                 onClick = {
                                     showMore = false
@@ -362,20 +436,22 @@ fun ViewerScreen(
                     val doc = document!!
                     val file = decryptedFile!!
                     when (viewModel.getDocumentType()) {
-                        DocumentType.PDF -> PdfViewer(
-                            file = file,
-                            document = doc,
-                            initialPage = if (targetPage >= 0) targetPage else doc.currentPage,
-                            onPageChanged = viewModel::saveReadingPosition,
-                            pdfPreferences = pdfPreferences.value,
-                        )
+                        DocumentType.PDF -> androidx.compose.runtime.key(jumpPage) {
+                            PdfViewer(
+                                file = file,
+                                document = doc,
+                                initialPage = if (jumpPage >= 0) jumpPage else doc.currentPage,
+                                onPageChanged = viewModel::saveReadingPosition,
+                                pdfPreferences = pdfPreferences.value,
+                            )
+                        }
                         DocumentType.EPUB -> {
                             LaunchedEffect(file) {
                                 EpubReaderActivity.start(
                                     context = context,
                                     decryptedFilePath = file.absolutePath,
                                     documentId = doc.id,
-                                    targetSection = if (targetPage >= 0) targetPage else null,
+                                    targetSection = if (jumpPage >= 0) jumpPage else null,
                                 )
                                 onBack()
                             }
