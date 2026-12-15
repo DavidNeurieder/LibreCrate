@@ -173,6 +173,11 @@ class ViewerViewModel @JvmOverloads constructor(
         _currentHitIndex.value = (_currentHitIndex.value - 1 + size) % size
     }
 
+    fun selectHit(index: Int) {
+        val size = _searchHits.value.size
+        if (index in 0 until size) _currentHitIndex.value = index
+    }
+
     fun clearSearch() {
         _searchQuery.value = ""
         _searchHits.value = emptyList()

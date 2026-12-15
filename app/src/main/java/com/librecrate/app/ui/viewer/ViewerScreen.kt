@@ -8,8 +8,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -159,47 +162,61 @@ fun ViewerScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     if (inDocQuery.length >= 2) {
-                        Text("${searchHits.size} match(es)", style = MaterialTheme.typography.bodySmall)
+                        val total = searchHits.size
+                        val current = if (total == 0) 0 else currentHitIndex + 1
+                        Text(
+                            if (total == 0) "No matches" else "$current / $total matches",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                     Spacer(Modifier.height(8.dp))
-                    searchHits.take(30).forEachIndexed { index, hit ->
-                        val selected = index == currentHitIndex
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    jumpPage = if (hit.pageNumber > 0) hit.pageNumber - 1 else 0
-                                    showSearchDialog = false
-                                }
-                                .padding(vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = hit.locationLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = hit.snippet,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                    Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        searchHits.forEachIndexed { index, hit ->
+                            val selected = index == currentHitIndex
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.selectHit(index)
+                                        jumpPage = if (hit.pageNumber > 0) hit.pageNumber - 1 else 0
+                                        showSearchDialog = false
+                                    }
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = hit.locationLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = hit.snippet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            HorizontalDivider()
                         }
-                        HorizontalDivider()
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSearchDialog = false }) { Text("Close") }
-            },
-            dismissButton = {
-                if (searchHits.isNotEmpty()) {
-                    TextButton(onClick = {
-                        val next = (currentHitIndex + 1) % searchHits.size
-                        viewModel.nextHit()
-                        val hit = searchHits.getOrNull(next)
-                        if (hit != null) jumpPage = if (hit.pageNumber > 0) hit.pageNumber - 1 else 0
-                    }) { Text("Next") }
+                Row {
+                    if (searchHits.isNotEmpty()) {
+                        TextButton(onClick = {
+                            val prev = (currentHitIndex - 1 + searchHits.size) % searchHits.size
+                            viewModel.prevHit()
+                            val hit = searchHits.getOrNull(prev)
+                            if (hit != null) jumpPage = if (hit.pageNumber > 0) hit.pageNumber - 1 else 0
+                        }) { Text("Prev") }
+                        TextButton(onClick = {
+                            val next = (currentHitIndex + 1) % searchHits.size
+                            viewModel.nextHit()
+                            val hit = searchHits.getOrNull(next)
+                            if (hit != null) jumpPage = if (hit.pageNumber > 0) hit.pageNumber - 1 else 0
+                        }) { Text("Next") }
+                    }
+                    TextButton(onClick = { showSearchDialog = false }) { Text("Close") }
                 }
             },
         )
