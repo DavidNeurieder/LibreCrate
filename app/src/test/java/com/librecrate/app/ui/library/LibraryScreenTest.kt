@@ -21,7 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import uniffi.vault_native.MultiMatchResult
+import uniffi.vault_native.DocumentSearchHit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -40,13 +40,18 @@ class LibraryScreenTest {
         every { mockApp.vaultRepository } returns mockVault
         every { mockVault.documents } returns documentsFlow
         coEvery { mockVault.loadThumbnail(any()) } returns null
-        coEvery { mockVault.searchDocumentsWithAllMatches(any()) } returns listOf(
-            MultiMatchResult(
-                rank = 1.0,
-                id = "1",
+        coEvery { mockVault.searchLibraryHits(any()) } returns listOf(
+            DocumentSearchHit(
+                documentId = "1",
                 title = "Doc One",
-                firstSnippet = "...fox...",
-                additionalMatches = emptyList(),
+                format = "pdf",
+                rank = 1.0,
+                snippet = "...fox...",
+                locationKind = "page",
+                locationKey = "1",
+                locationLabel = "Page 1",
+                pageNumber = 1,
+                matchCount = 1u,
             )
         )
     }

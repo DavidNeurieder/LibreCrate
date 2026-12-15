@@ -24,8 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import uniffi.vault_native.PageMatch
-import uniffi.vault_native.MultiMatchResult
+import uniffi.vault_native.DocumentSearchHit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -74,8 +73,8 @@ class LibraryViewModelTest {
                 description = "The quick fox jumps",
             )
         )
-        coEvery { mockVault.searchDocumentsWithAllMatches("fox") } returns listOf(
-            MultiMatchResult(rank = 1.0, id = "1", title = "Doc One", firstSnippet = "The quick <b>fox</b> jumps", additionalMatches = emptyList()),
+        coEvery { mockVault.searchLibraryHits("fox") } returns listOf(
+            DocumentSearchHit(documentId = "1", title = "Doc One", format = "pdf", rank = 1.0, snippet = "The quick <b>fox</b> jumps", locationKind = "page", locationKey = "1", locationLabel = "Page 1", pageNumber = 1, matchCount = 1u),
         )
 
         viewModel.search("fox")
@@ -95,8 +94,8 @@ class LibraryViewModelTest {
                 description = "some text",
             )
         )
-        coEvery { mockVault.searchDocumentsWithAllMatches("text") } returns listOf(
-            MultiMatchResult(rank = 1.0, id = "1", title = "Doc", firstSnippet = "some <b>text</b>", additionalMatches = emptyList()),
+        coEvery { mockVault.searchLibraryHits("text") } returns listOf(
+            DocumentSearchHit(documentId = "1", title = "Doc", format = "txt", rank = 1.0, snippet = "some <b>text</b>", locationKind = "page", locationKey = "1", locationLabel = "Page 1", pageNumber = 1, matchCount = 1u),
         )
 
         viewModel.search("text")
@@ -123,8 +122,8 @@ class LibraryViewModelTest {
                 description = "the quick rabbit",
             )
         )
-        coEvery { mockVault.searchDocumentsWithAllMatches("rabbit") } returns listOf(
-            MultiMatchResult(rank = 1.0, id = "2", title = "Rabbit Facts", firstSnippet = "the quick <b>rabbit</b>", additionalMatches = emptyList()),
+        coEvery { mockVault.searchLibraryHits("rabbit") } returns listOf(
+            DocumentSearchHit(documentId = "2", title = "Rabbit Facts", format = "pdf", rank = 1.0, snippet = "the quick <b>rabbit</b>", locationKind = "page", locationKey = "1", locationLabel = "Page 1", pageNumber = 1, matchCount = 1u),
         )
 
         viewModel.search("rabbit")
@@ -143,15 +142,10 @@ class LibraryViewModelTest {
                 description = "a document",
             )
         )
-        coEvery { mockVault.searchDocumentsWithAllMatches("fox") } returns listOf(
-            MultiMatchResult(
-                rank = 1.0, id = "1", title = "Multi Match Doc",
-                firstSnippet = "The quick <b>fox</b> jumps",
-                additionalMatches = listOf(
-                    PageMatch(snippet = "Another <b>fox</b> sighting on page 2", pageNumber = 2),
-                    PageMatch(snippet = "Third <b>fox</b> reference on page 3", pageNumber = 3),
-                ),
-            ),
+        coEvery { mockVault.searchLibraryHits("fox") } returns listOf(
+            DocumentSearchHit(documentId = "1", title = "Multi Match Doc", format = "pdf", rank = 1.0, snippet = "The quick <b>fox</b> jumps", locationKind = "page", locationKey = "1", locationLabel = "Page 1", pageNumber = 1, matchCount = 3u),
+            DocumentSearchHit(documentId = "1", title = "Multi Match Doc", format = "pdf", rank = 0.9, snippet = "Another <b>fox</b> sighting on page 2", locationKind = "page", locationKey = "2", locationLabel = "Page 2", pageNumber = 2, matchCount = 3u),
+            DocumentSearchHit(documentId = "1", title = "Multi Match Doc", format = "pdf", rank = 0.8, snippet = "Third <b>fox</b> reference on page 3", locationKind = "page", locationKey = "3", locationLabel = "Page 3", pageNumber = 3, matchCount = 3u),
         )
 
         viewModel.search("fox")
