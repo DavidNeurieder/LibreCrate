@@ -112,6 +112,13 @@ impl Vault {
         Ok(self.db.search_documents_with_all_matches(query.to_string())?)
     }
 
+    pub fn search_library_hits(
+        &self,
+        query: &str,
+    ) -> Result<Vec<vault_native::db::fts::DocumentSearchHit>> {
+        Ok(self.db.search_library_hits(query.to_string(), 100)?)
+    }
+
     pub fn toggle_favorite(&self, id: String) -> Result<bool> {
         let doc = self.db.get_document(id.clone())?;
         match doc {

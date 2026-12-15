@@ -10,14 +10,20 @@ pub struct SearchArgs {
 
 pub fn run(session: &Session, args: SearchArgs) -> anyhow::Result<()> {
     let conn = session.open_db()?;
-    let results = vault_native::db::fts::search(&conn, &args.query)?;
+    let hits = vault_native::db::fts::search_library_hits(&conn, &args.query, 100)?;
 
-    if results.is_empty() {
+    if hits.is_empty() {
         println!("No results found");
     } else {
-        println!("Results ({}):", results.len());
-        for r in &results {
-            println!("  {:<12} {} (rank={:.4})", r.id, r.title, r.rank);
+        println!("Results ({}):", hits.len());
+        for h in &hits {
+            println!(
+                "  {:<12} {:<28} {:<10} {}",
+                h.document_id,
+                h.title,
+                h.location_label,
+                h.snippet.replace('\n', " ")
+            );
         }
     }
     Ok(())

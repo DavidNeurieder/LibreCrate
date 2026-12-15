@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::Navigation;
 use crate::vault::Vault;
 use crate::widgets::document_card;
-use vault_native::db::fts::MultiMatchResult;
+use vault_native::db::fts::DocumentSearchHit;
 use vault_native::db::queries::DocumentRow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +115,7 @@ pub enum Message {
     Import,
     Imported(Result<usize, String>),
     DocumentsLoaded(Result<Vec<DocumentRow>, String>),
-    SearchResultsLoaded(Vec<MultiMatchResult>),
+    SearchResultsLoaded(Vec<DocumentSearchHit>),
     ToggleMatchesExpanded(String),
     OpenSearchMatch(String, usize),
     DropResult(Result<usize, String>),
@@ -127,7 +127,7 @@ pub struct State {
     pub vault: Arc<Vault>,
     pub documents: Vec<DocumentRow>,
     pub search_query: String,
-    pub search_results: Option<Vec<MultiMatchResult>>,
+    pub search_results: Option<Vec<DocumentSearchHit>>,
     pub expanded_search_id: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
@@ -205,7 +205,7 @@ impl State {
                 Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            vault.search_with_all_matches(&query).map_err(|e| e.to_string())
+                            vault.search_library_hits(&query).map_err(|e| e.to_string())
                         })
                         .await
                         .map_err(|e| e.to_string())?
@@ -574,51 +574,22 @@ impl State {
                     .into()
             } else {
                 let list = results.iter().fold(
-                    Column::new().spacing(6).padding(16),
-                    |col, r| {
-                        let expanded = self.expanded_search_id.as_deref() == Some(&r.id);
-                        let mut card = column![
-                            text(&r.title).size(14).width(300),
-                            text(plain_snippet(&r.first_snippet))
+                    Column::new().spacing(8).padding(16),
+                    |col, hit| {
+                        let page = hit.page_number.unwrap_or(0).max(0) as usize;
+                        let card = column![
+                            text(&hit.title).size(14).width(300),
+                            text(format!("{}  •  {} match(es)", hit.location_label, hit.match_count))
                                 .size(11)
                                 .color(iced::Color::from_rgb(0.6, 0.64, 0.7)),
-                        ]
-                        .spacing(4);
-                        let more = r.additional_matches.len().saturating_sub(1);
-                        if more > 0 {
-                            card = card.push(
-                                button(
-                                    text(if expanded {
-                                        format!("Show less ({} match)", r.additional_matches.len())
-                                    } else {
-                                        format!("+{more} more")
-                                    })
-                                )
-                                .on_press(Message::ToggleMatchesExpanded(r.id.clone())),
-                            );
-                        }
-                        if expanded {
-                            for m in r.additional_matches.iter() {
-                                card = card.push(
-                                    button(
-                                        text(format!(
-                                            "Page {}: {}",
-                                            m.page_number + 1,
-                                            plain_snippet(&m.snippet),
-                                        ))
-                                        .size(11)
-                                        .color(iced::Color::from_rgb(0.6, 0.64, 0.7)),
-                                    )
-                                    .on_press(Message::OpenSearchMatch(
-                                        r.id.clone(),
-                                        m.page_number.max(0) as usize,
-                                    )),
-                                );
-                            }
-                        }
-                        card = card.push(
-                            button("Open").on_press(Message::OpenDocument(r.id.clone())),
-                        );
+                            button(
+                                text(plain_snippet(&hit.snippet))
+                                    .size(11)
+                                    .color(iced::Color::from_rgb(0.6, 0.64, 0.7)),
+                            )
+                            .on_press(Message::OpenSearchMatch(hit.document_id.clone(), page)),
+                            button("Open").on_press(Message::OpenDocument(hit.document_id.clone())),
+                        ];
                         col.push(
                             container(card.spacing(4).padding(12))
                                 .style(crate::widgets::common::card_style()),
