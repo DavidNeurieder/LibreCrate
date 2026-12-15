@@ -109,6 +109,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun cancelExport() { showExportPasswordDialog.value = false; exportVaultPassword.value = "" }
     fun cancelImport() { showImportPasswordDialog.value = false; importVaultPassword.value = ""; pendingImportUri.value = null }
 
+    fun rebuildSearchIndex() {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val backfilled = app.vaultRepository.backfillSearchSegments()
+                val rebuilt = app.vaultRepository.rebuildFtsIndex()
+                backfilled to rebuilt
+            }
+            _message.value = if (result.second) {
+                "Search index rebuilt (${result.first} document(s) indexed)"
+            } else {
+                "Search index rebuild failed"
+            }
+        }
+    }
+
     private fun clearFields() {
         currentPassword.value = ""; newPassword.value = ""; confirmPassword.value = ""
     }

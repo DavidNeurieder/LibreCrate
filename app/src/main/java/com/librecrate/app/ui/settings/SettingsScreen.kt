@@ -424,6 +424,29 @@ fun SettingsScreen(
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))
+            SectionHeader("Search")
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Rebuild the full-text search index if search results are missing or outdated.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.rebuildSearchIndex() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Rebuild Search Index")
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
             SectionHeader("Export Documents")
             Card(
                 modifier = Modifier.fillMaxWidth(),
