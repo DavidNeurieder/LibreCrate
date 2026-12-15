@@ -35,7 +35,10 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             barcode_value TEXT,
             current_page INTEGER NOT NULL DEFAULT 0,
             reading_position TEXT,
-            content_hash TEXT
+            content_hash TEXT,
+            index_status TEXT NOT NULL DEFAULT 'pending',
+            indexed_at INTEGER NOT NULL DEFAULT 0,
+            index_error TEXT
         );
 
         CREATE TABLE IF NOT EXISTS tags (
@@ -64,6 +67,28 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             title, author, description, text_content
         );
 
+        CREATE TABLE IF NOT EXISTS document_text_segments (
+            id INTEGER PRIMARY KEY,
+            document_id TEXT NOT NULL,
+            format TEXT NOT NULL,
+            segment_index INTEGER NOT NULL,
+            location_kind TEXT NOT NULL,
+            location_key TEXT NOT NULL,
+            location_label TEXT NOT NULL,
+            page_number INTEGER,
+            text_content TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            UNIQUE(document_id, segment_index),
+            FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_segments_document_id ON document_text_segments(document_id);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS document_segments_fts USING fts5(
+            text_content,
+            content='document_text_segments',
+            content_rowid='id'
+        );
+
         CREATE INDEX IF NOT EXISTS idx_document_tags_document_id
             ON document_tags(document_id);
         CREATE INDEX IF NOT EXISTS idx_document_tags_tag_id
@@ -81,6 +106,21 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             INSERT INTO documents_fts(rowid, title, author, description, text_content)
             VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
         END;
+
+        CREATE TRIGGER IF NOT EXISTS seg_fts_after_insert AFTER INSERT ON document_text_segments BEGIN
+            INSERT INTO document_segments_fts(rowid, text_content)
+            VALUES (new.id, new.text_content);
+        END;
+        CREATE TRIGGER IF NOT EXISTS seg_fts_after_delete AFTER DELETE ON document_text_segments BEGIN
+            INSERT INTO document_segments_fts(document_segments_fts, rowid, text_content)
+            VALUES ('delete', old.id, old.text_content);
+        END;
+        CREATE TRIGGER IF NOT EXISTS seg_fts_after_update AFTER UPDATE ON document_text_segments BEGIN
+            INSERT INTO document_segments_fts(document_segments_fts, rowid, text_content)
+            VALUES ('delete', old.id, old.text_content);
+            INSERT INTO document_segments_fts(rowid, text_content)
+            VALUES (new.id, new.text_content);
+        END;
         ",
     )?;
 
@@ -90,9 +130,10 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
 /// Schema version history:
 ///   0 — initial
 ///   1 — add `content_hash` column
+///   2 — document_text_segments FTS index + index status columns
 ///
 /// The version written by [`create_all_tables`].
-pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+pub const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 /// Migrate the schema from an older version up to [`CURRENT_SCHEMA_VERSION`].
 ///
@@ -124,6 +165,60 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                 if !column_exists(conn, "documents", "content_hash")? {
                     conn.execute_batch("ALTER TABLE documents ADD COLUMN content_hash TEXT")?;
                 }
+            }
+            // v1 -> v2: segment-level search index + index status.
+            1 => {
+                if !column_exists(conn, "documents", "index_status")? {
+                    conn.execute_batch(
+                        "ALTER TABLE documents ADD COLUMN index_status TEXT NOT NULL DEFAULT 'pending'",
+                    )?;
+                }
+                if !column_exists(conn, "documents", "indexed_at")? {
+                    conn.execute_batch(
+                        "ALTER TABLE documents ADD COLUMN indexed_at INTEGER NOT NULL DEFAULT 0",
+                    )?;
+                }
+                if !column_exists(conn, "documents", "index_error")? {
+                    conn.execute_batch("ALTER TABLE documents ADD COLUMN index_error TEXT")?;
+                }
+                conn.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS document_text_segments (
+                        id INTEGER PRIMARY KEY,
+                        document_id TEXT NOT NULL,
+                        format TEXT NOT NULL,
+                        segment_index INTEGER NOT NULL,
+                        location_kind TEXT NOT NULL,
+                        location_key TEXT NOT NULL,
+                        location_label TEXT NOT NULL,
+                        page_number INTEGER,
+                        text_content TEXT NOT NULL,
+                        content_hash TEXT NOT NULL,
+                        UNIQUE(document_id, segment_index),
+                        FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_segments_document_id ON document_text_segments(document_id);
+                    CREATE VIRTUAL TABLE IF NOT EXISTS document_segments_fts USING fts5(
+                        text_content,
+                        content='document_text_segments',
+                        content_rowid='id'
+                    );
+                    CREATE TRIGGER IF NOT EXISTS seg_fts_after_insert AFTER INSERT ON document_text_segments BEGIN
+                        INSERT INTO document_segments_fts(rowid, text_content)
+                        VALUES (new.id, new.text_content);
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS seg_fts_after_delete AFTER DELETE ON document_text_segments BEGIN
+                        INSERT INTO document_segments_fts(document_segments_fts, rowid, text_content)
+                        VALUES ('delete', old.id, old.text_content);
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS seg_fts_after_update AFTER UPDATE ON document_text_segments BEGIN
+                        INSERT INTO document_segments_fts(document_segments_fts, rowid, text_content)
+                        VALUES ('delete', old.id, old.text_content);
+                        INSERT INTO document_segments_fts(rowid, text_content)
+                        VALUES (new.id, new.text_content);
+                    END;
+                    ",
+                )?;
             }
             other => {
                 return Err(rusqlite::Error::InvalidParameterName(format!(
@@ -188,6 +283,7 @@ pub fn create_encrypted_db(path: &str, master_key: &[u8]) -> rusqlite::Result<Co
     }
     let conn = open_encrypted(path, master_key)?;
     create_all_tables(&conn)?;
+    migrate_schema(&conn)?;
     Ok(conn)
 }
 

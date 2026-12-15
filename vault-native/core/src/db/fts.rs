@@ -231,6 +231,376 @@ pub fn search_in_document(
     Ok(results)
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DocumentSegmentRow {
+    pub document_id: String,
+    pub format: String,
+    pub segment_index: i32,
+    pub location_kind: String,
+    pub location_key: String,
+    pub location_label: String,
+    pub page_number: Option<i32>,
+    pub text_content: String,
+    pub content_hash: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DocumentSearchHit {
+    pub document_id: String,
+    pub title: String,
+    pub format: String,
+    pub rank: f64,
+    pub snippet: String,
+    pub location_kind: String,
+    pub location_key: String,
+    pub location_label: String,
+    pub page_number: Option<i32>,
+    pub match_count: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct IndexStatus {
+    pub document_id: String,
+    pub status: String,
+    pub indexed_at: i64,
+    pub index_error: Option<String>,
+    pub segment_count: u32,
+}
+
+fn hash_text(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+pub fn delete_document_segments(conn: &Connection, document_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM document_text_segments WHERE document_id = ?1",
+        params![document_id],
+    )?;
+    Ok(())
+}
+
+pub fn upsert_document_segments(
+    conn: &Connection,
+    document_id: &str,
+    segments: &[DocumentSegmentRow],
+) -> Result<()> {
+    delete_document_segments(conn, document_id)?;
+    let mut stmt = conn.prepare(
+        "INSERT INTO document_text_segments
+            (document_id, format, segment_index, location_kind, location_key, location_label, page_number, text_content, content_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?;
+    for seg in segments {
+        stmt.execute(params![
+            document_id,
+            seg.format,
+            seg.segment_index,
+            seg.location_kind,
+            seg.location_key,
+            seg.location_label,
+            seg.page_number,
+            seg.text_content,
+            seg.content_hash,
+        ])?;
+    }
+    Ok(())
+}
+
+/// Parse legacy stored text_content containing [PAGE=N]/[SECTION=N] markers into segments.
+/// Used for lazy backfill without re-extracting files.
+pub fn segments_from_text_content(
+    document_id: &str,
+    mime_type: &str,
+    text_content: &str,
+) -> Vec<DocumentSegmentRow> {
+    let format = if mime_type.contains("pdf") {
+        "pdf"
+    } else if mime_type.contains("epub") {
+        "epub"
+    } else if mime_type.starts_with("text/") || mime_type.contains("markdown") {
+        "text"
+    } else {
+        "other"
+    };
+    let mut segments = Vec::new();
+    let mut pos = 0;
+    let mut current_page: i32 = 0;
+    let mut segment_index: i32 = 0;
+    let bytes = text_content;
+
+    while pos < bytes.len() {
+        let rest = &bytes[pos..];
+        let page_start = rest.find("[PAGE=");
+        let section_start = rest.find("[SECTION=");
+        let (marker_offset, marker_len, kind) = match (page_start, section_start) {
+            (Some(p), Some(s)) if p < s => (p, 6, "page"),
+            (Some(_), Some(s)) => (s, 9, "section"),
+            (Some(p), None) => (p, 6, "page"),
+            (None, Some(s)) => (s, 9, "section"),
+            (None, None) => {
+                let tail = rest.trim();
+                if !tail.is_empty() {
+                    let page_number = if current_page > 0 {
+                        Some(current_page)
+                    } else {
+                        None
+                    };
+                    let (location_kind, location_key, location_label) = if let Some(p) = page_number
+                    {
+                        ("page".to_string(), format!("page:{p}"), format!("Page {p}"))
+                    } else {
+                        (
+                            "doc".to_string(),
+                            "doc:0".to_string(),
+                            "Document".to_string(),
+                        )
+                    };
+                    segments.push(DocumentSegmentRow {
+                        document_id: document_id.to_string(),
+                        format: format.to_string(),
+                        segment_index,
+                        location_kind,
+                        location_key,
+                        location_label,
+                        page_number,
+                        text_content: tail.to_string(),
+                        content_hash: hash_text(tail),
+                    });
+                }
+                break;
+            }
+        };
+
+        let before = rest[..marker_offset].trim();
+        let num_start = marker_offset + marker_len;
+        let num_end_rel = rest[num_start..]
+            .find(']')
+            .unwrap_or(rest.len() - num_start);
+        let num_str = &rest[num_start..num_start + num_end_rel];
+        let marker_num: i32 = num_str.parse().unwrap_or(current_page.max(1));
+        // The marker follows the text it belongs to: "text...[PAGE=N]".
+        if !before.is_empty() {
+            let page_number = Some(marker_num.max(1));
+            let (location_kind, location_key, location_label) = if kind == "section" {
+                (
+                    "section".to_string(),
+                    format!("section:{marker_num}"),
+                    format!("Section {marker_num}"),
+                )
+            } else {
+                (
+                    "page".to_string(),
+                    format!("page:{marker_num}"),
+                    format!("Page {marker_num}"),
+                )
+            };
+            segments.push(DocumentSegmentRow {
+                document_id: document_id.to_string(),
+                format: format.to_string(),
+                segment_index,
+                location_kind,
+                location_key,
+                location_label,
+                page_number,
+                text_content: before.to_string(),
+                content_hash: hash_text(before),
+            });
+            segment_index += 1;
+        }
+        current_page = marker_num;
+        pos += num_start + num_end_rel + 1;
+        // skip following newline
+        if bytes[pos..].starts_with('\n') {
+            pos += 1;
+        }
+    }
+
+    // No markers at all: single segment
+    if segments.is_empty() {
+        let trimmed = text_content.trim();
+        if !trimmed.is_empty() {
+            segments.push(DocumentSegmentRow {
+                document_id: document_id.to_string(),
+                format: format.to_string(),
+                segment_index: 0,
+                location_kind: "doc".to_string(),
+                location_key: "doc:0".to_string(),
+                location_label: "Document".to_string(),
+                page_number: None,
+                text_content: trimmed.to_string(),
+                content_hash: hash_text(trimmed),
+            });
+        }
+    }
+    segments
+}
+
+pub fn backfill_segments_from_text_content(
+    conn: &Connection,
+    document_id: &str,
+    mime_type: &str,
+    text_content: &str,
+) -> Result<usize> {
+    let segments = segments_from_text_content(document_id, mime_type, text_content);
+    let count = segments.len();
+    upsert_document_segments(conn, document_id, &segments)?;
+    conn.execute(
+        "UPDATE documents SET index_status = 'indexed', indexed_at = strftime('%s','now')*1000, index_error = NULL WHERE id = ?1",
+        params![document_id],
+    )?;
+    Ok(count)
+}
+
+pub fn ensure_segments_for_document(conn: &Connection, document_id: &str) -> Result<()> {
+    let existing: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM document_text_segments WHERE document_id = ?1",
+        params![document_id],
+        |r| r.get(0),
+    )?;
+    if existing > 0 {
+        return Ok(());
+    }
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT mime_type, text_content FROM documents WHERE id = ?1",
+            params![document_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+    if let Some((mime_type, Some(text_content))) = row {
+        if !text_content.trim().is_empty() {
+            let _ =
+                backfill_segments_from_text_content(conn, document_id, &mime_type, &text_content);
+        }
+    }
+    Ok(())
+}
+
+pub fn search_library_hits(
+    conn: &Connection,
+    query: &str,
+    limit: u32,
+) -> Result<Vec<DocumentSearchHit>> {
+    // Ensure segments exist for legacy docs that have text_content but no segments.
+    // Best-effort/lazy: only backfill docs that match the query via old FTS.
+    let mut legacy_stmt = conn.prepare(
+        "SELECT d.id, d.mime_type, d.text_content
+         FROM documents_fts f
+         JOIN documents d ON d.rowid = f.rowid
+         WHERE f.documents_fts MATCH ?1
+           AND d.text_content IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM document_text_segments s WHERE s.document_id = d.id)
+         LIMIT 200",
+    )?;
+    let legacy_rows: Vec<(String, String, String)> = legacy_stmt
+        .query_map(params![query], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    for (doc_id, mime, text) in legacy_rows {
+        let _ = backfill_segments_from_text_content(conn, &doc_id, &mime, &text);
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT d.id, d.title, COALESCE(d.mime_type, ''), f.rank,
+                snippet(document_segments_fts, 0, '<b>', '</b>', '...', 48),
+                s.location_kind, s.location_key, s.location_label, s.page_number,
+                (SELECT COUNT(*) FROM document_segments_fts f2
+                 JOIN document_text_segments s2 ON s2.id = f2.rowid
+                 WHERE s2.document_id = d.id AND f2.document_segments_fts MATCH ?1) as match_count
+         FROM document_segments_fts f
+         JOIN document_text_segments s ON s.id = f.rowid
+         JOIN documents d ON d.id = s.document_id
+         WHERE f.document_segments_fts MATCH ?1
+         ORDER BY f.rank
+         LIMIT ?2",
+    )?;
+    let results = stmt
+        .query_map(params![query, limit as i64], |row| {
+            Ok(DocumentSearchHit {
+                document_id: row.get(0)?,
+                title: row.get(1)?,
+                format: row.get(2)?,
+                rank: row.get(3)?,
+                snippet: row.get(4)?,
+                location_kind: row.get(5)?,
+                location_key: row.get(6)?,
+                location_label: row.get(7)?,
+                page_number: row.get(8)?,
+                match_count: row.get::<_, i64>(9)? as u32,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(results)
+}
+
+pub fn search_document_hits(
+    conn: &Connection,
+    document_id: &str,
+    query: &str,
+    limit: u32,
+) -> Result<Vec<DocumentSearchHit>> {
+    let _ = ensure_segments_for_document(conn, document_id);
+    let mut stmt = conn.prepare(
+        "SELECT d.id, d.title, COALESCE(d.mime_type, ''), f.rank,
+                snippet(document_segments_fts, 0, '<b>', '</b>', '...', 48),
+                s.location_kind, s.location_key, s.location_label, s.page_number,
+                (SELECT COUNT(*) FROM document_segments_fts f2
+                 JOIN document_text_segments s2 ON s2.id = f2.rowid
+                 WHERE s2.document_id = d.id AND f2.document_segments_fts MATCH ?2) as match_count
+         FROM document_segments_fts f
+         JOIN document_text_segments s ON s.id = f.rowid
+         JOIN documents d ON d.id = s.document_id
+         WHERE s.document_id = ?1 AND f.document_segments_fts MATCH ?2
+         ORDER BY s.segment_index
+         LIMIT ?3",
+    )?;
+    let results = stmt
+        .query_map(params![document_id, query, limit as i64], |row| {
+            Ok(DocumentSearchHit {
+                document_id: row.get(0)?,
+                title: row.get(1)?,
+                format: row.get(2)?,
+                rank: row.get(3)?,
+                snippet: row.get(4)?,
+                location_kind: row.get(5)?,
+                location_key: row.get(6)?,
+                location_label: row.get(7)?,
+                page_number: row.get(8)?,
+                match_count: row.get::<_, i64>(9)? as u32,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(results)
+}
+
+pub fn get_index_status(conn: &Connection, document_id: &str) -> Result<IndexStatus> {
+    let (status, indexed_at, index_error): (String, i64, Option<String>) = conn.query_row(
+        "SELECT COALESCE(index_status, 'pending'), COALESCE(indexed_at, 0), index_error FROM documents WHERE id = ?1",
+        params![document_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let segment_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM document_text_segments WHERE document_id = ?1",
+            params![document_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    Ok(IndexStatus {
+        document_id: document_id.to_string(),
+        status,
+        indexed_at,
+        index_error,
+        segment_count: segment_count as u32,
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +698,64 @@ mod tests {
             "expected at least 2 page matches, got {}",
             page_matches.len()
         );
+    }
+
+    #[test]
+    fn test_segments_from_text_content_pages() {
+        let segs = segments_from_text_content(
+            "d1",
+            "application/pdf",
+            "Hello page one\n[PAGE=1]\nSecond page text\n[PAGE=2]\n",
+        );
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].page_number, Some(1));
+        assert_eq!(segs[0].location_label, "Page 1");
+        assert!(segs[0].text_content.contains("Hello page one"));
+        assert_eq!(segs[1].page_number, Some(2));
+        assert!(segs[1].text_content.contains("Second page text"));
+    }
+
+    #[test]
+    fn test_search_library_hits_returns_location() {
+        let conn = setup_db();
+        insert_doc(
+            &conn,
+            "doc1",
+            "Contract",
+            "The Kuendigungsfrist is three months.\n[PAGE=3]\n",
+        );
+        // backfill segments from stored text_content
+        let count = backfill_segments_from_text_content(
+            &conn,
+            "doc1",
+            "application/pdf",
+            "The Kuendigungsfrist is three months.\n[PAGE=3]\n",
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+        let hits = search_library_hits(&conn, "Kuendigungsfrist", 20).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].document_id, "doc1");
+        assert_eq!(hits[0].page_number, Some(3));
+        assert_eq!(hits[0].location_label, "Page 3");
+        assert!(hits[0].snippet.contains("<b>"));
+    }
+
+    #[test]
+    fn test_search_document_hits_orders_by_segment() {
+        let conn = setup_db();
+        insert_doc(&conn, "doc1", "Doc", "");
+        backfill_segments_from_text_content(
+            &conn,
+            "doc1",
+            "application/pdf",
+            "first alpha\n[PAGE=1]\nsecond alpha\n[PAGE=2]\n",
+        )
+        .unwrap();
+        let hits = search_document_hits(&conn, "doc1", "alpha", 20).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].page_number, Some(1));
+        assert_eq!(hits[1].page_number, Some(2));
     }
 
     #[test]

@@ -237,6 +237,19 @@ class VaultRepository(private val context: Context) {
     suspend fun searchInDocument(documentId: String, query: String): List<FtsSnippetResult> = withContext(Dispatchers.IO) {
         handle?.searchInDocument(documentId, query) ?: emptyList()
     }
+    suspend fun searchLibraryHits(query: String, limit: UInt = 100u): List<DocumentSearchHit> = withContext(Dispatchers.IO) {
+        handle?.searchLibraryHits(query, limit) ?: emptyList()
+    }
+    suspend fun searchDocumentHits(documentId: String, query: String, limit: UInt = 100u): List<DocumentSearchHit> = withContext(Dispatchers.IO) {
+        handle?.searchDocumentHits(documentId, query, limit) ?: emptyList()
+    }
+    suspend fun backfillSearchSegments(): UInt = withContext(Dispatchers.IO) {
+        try {
+            handle?.backfillSearchSegments() ?: 0u
+        } catch (e: Exception) {
+            ErrorLogger.logException(context, TAG, "backfillSearchSegments failed", e); 0u
+        }
+    }
     suspend fun rebuildFtsIndex(): Boolean = withContext(Dispatchers.IO) {
         try {
             handle?.rebuildFtsIndex()

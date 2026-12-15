@@ -91,18 +91,19 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
             flow {
                 val docs = vault.documents.first()
                 val docMap = docs.associateBy { it.id }
-                val ftsResults = vault.searchDocumentsWithAllMatches(query)
-                emit(ftsResults.map { ffi ->
-                    val doc = docMap[ffi.id]
-                    val matches = mutableListOf(
-                        SearchResultMatch(snippet = ffi.firstSnippet, pageNumber = 0),
-                    )
-                    matches.addAll(ffi.additionalMatches.map { m ->
-                        SearchResultMatch(snippet = m.snippet, pageNumber = m.pageNumber)
-                    })
+                val hits = vault.searchLibraryHits(query)
+                val grouped = linkedMapOf<String, MutableList<SearchResultMatch>>()
+                val titles = mutableMapOf<String, String>()
+                for (hit in hits) {
+                    titles.putIfAbsent(hit.documentId, hit.title)
+                    grouped.getOrPut(hit.documentId) { mutableListOf() }
+                        .add(SearchResultMatch(snippet = hit.snippet, pageNumber = hit.pageNumber ?: 0))
+                }
+                emit(grouped.map { (id, matches) ->
+                    val doc = docMap[id]
                     SearchResultItem(
-                        id = ffi.id,
-                        title = ffi.title,
+                        id = id,
+                        title = titles[id] ?: doc?.title ?: "",
                         mimeType = doc?.mimeType ?: "",
                         pageCount = doc?.pageCount ?: 0,
                         author = doc?.author ?: "",

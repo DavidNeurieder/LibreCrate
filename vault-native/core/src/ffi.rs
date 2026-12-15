@@ -22,6 +22,8 @@ impl DbHandle {
     #[uniffi::constructor]
     pub fn open_encrypted(path: String, master_key: Vec<u8>) -> Result<Self, crate::error::Error> {
         let conn = crate::db::schema::open_encrypted(&path, &master_key)?;
+        crate::db::create_all_tables(&conn)?;
+        crate::db::schema::migrate_schema(&conn)?;
         Ok(Self {
             inner: Arc::new(Mutex::new(DbState {
                 conn: Some(conn),
@@ -33,6 +35,8 @@ impl DbHandle {
     #[uniffi::constructor]
     pub fn open_plain(path: String) -> Result<Self, crate::error::Error> {
         let conn = crate::db::schema::open_plain(&path)?;
+        crate::db::create_all_tables(&conn)?;
+        crate::db::schema::migrate_schema(&conn)?;
         Ok(Self {
             inner: Arc::new(Mutex::new(DbState {
                 conn: Some(conn),
@@ -144,6 +148,7 @@ impl DbHandle {
             .conn
             .as_ref()
             .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let _ = crate::db::fts::delete_document_segments(conn, &id);
         Ok(crate::db::queries::delete_document(conn, &id)?)
     }
 
@@ -205,11 +210,21 @@ impl DbHandle {
             .conn
             .as_ref()
             .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
-        Ok(crate::db::queries::add_document_full(
-            conn,
-            &doc,
-            text_content.as_deref(),
-        )?)
+        crate::db::queries::add_document_full(conn, &doc, text_content.as_deref())?;
+        match text_content.as_deref() {
+            Some(text) if !text.trim().is_empty() => {
+                let _ = crate::db::fts::backfill_segments_from_text_content(
+                    conn,
+                    &doc.id,
+                    &doc.mime_type,
+                    text,
+                );
+            }
+            _ => {
+                let _ = crate::db::fts::delete_document_segments(conn, &doc.id);
+            }
+        }
+        Ok(())
     }
 
     pub fn list_collections(
@@ -253,11 +268,23 @@ impl DbHandle {
             .conn
             .as_ref()
             .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
-        Ok(crate::db::queries::update_document_text_content(
-            conn,
-            &id,
-            text_content.as_deref(),
-        )?)
+        let updated =
+            crate::db::queries::update_document_text_content(conn, &id, text_content.as_deref())?;
+        if updated {
+            let mime = crate::db::queries::get_document(conn, &id)?
+                .map(|d| d.mime_type)
+                .unwrap_or_default();
+            match text_content.as_deref() {
+                Some(text) if !text.trim().is_empty() => {
+                    let _ =
+                        crate::db::fts::backfill_segments_from_text_content(conn, &id, &mime, text);
+                }
+                _ => {
+                    let _ = crate::db::fts::delete_document_segments(conn, &id);
+                }
+            }
+        }
+        Ok(updated)
     }
 
     pub fn search_documents(
@@ -336,6 +363,87 @@ impl DbHandle {
             &document_id,
             &query,
         )?)
+    }
+
+    pub fn search_library_hits(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<crate::db::fts::DocumentSearchHit>, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::fts::search_library_hits(conn, &query, limit)?)
+    }
+
+    pub fn search_document_hits(
+        &self,
+        document_id: String,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<crate::db::fts::DocumentSearchHit>, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::fts::search_document_hits(
+            conn,
+            &document_id,
+            &query,
+            limit,
+        )?)
+    }
+
+    pub fn get_index_status(
+        &self,
+        document_id: String,
+    ) -> Result<crate::db::fts::IndexStatus, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::fts::get_index_status(conn, &document_id)?)
+    }
+
+    pub fn backfill_search_segments(&self) -> Result<u32, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, mime_type, text_content FROM documents
+             WHERE text_content IS NOT NULL AND TRIM(text_content) != ''
+               AND NOT EXISTS (SELECT 1 FROM document_text_segments s WHERE s.document_id = documents.id)",
+        )?;
+        let rows: Vec<(String, String, String)> = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .filter_map(|r| r.ok())
+            .collect();
+        let mut count: u32 = 0;
+        for (id, mime, text) in rows {
+            if crate::db::fts::backfill_segments_from_text_content(conn, &id, &mime, &text).is_ok()
+            {
+                count += 1;
+            }
+        }
+        Ok(count)
     }
 
     pub fn rebuild_fts_index(&self) -> Result<(), crate::error::Error> {
