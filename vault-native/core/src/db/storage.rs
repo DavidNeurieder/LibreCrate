@@ -668,6 +668,53 @@ pub fn update_document_content(
     Ok(true)
 }
 
+/// Toggle the completion state of the task on line `line_no` of the note
+/// identified by `id`. The note's file is rewritten with the toggled
+/// checkbox, then the standard update path persists it and rebuilds the
+/// derived note indexes (links, tasks).
+///
+/// Returns `Ok(true)` when the note exists, is a text/markdown note, and
+/// `line_no` points at a task checkbox line.
+pub fn toggle_note_task(
+    conn: &Connection,
+    base_dir: &Path,
+    id: &str,
+    line_no: i32,
+    key: Option<&[u8]>,
+) -> rusqlite::Result<bool> {
+    let Some(doc) = queries::get_document(conn, id)? else {
+        return Ok(false);
+    };
+    // Only text/markdown notes can carry checkbox tasks.
+    if !(doc.mime_type.contains("markdown") || doc.mime_type.starts_with("text/")) {
+        return Ok(false);
+    }
+    // Document blobs live in `<base_dir>/files/`.
+    let Some(file_data) = load_document_file(&base_dir.join("files"), &doc, key) else {
+        return Ok(false);
+    };
+    // A non-UTF-8 file cannot be a text/markdown note, so there is no task
+    // line to toggle.
+    let text = match String::from_utf8(file_data) {
+        Ok(text) => text,
+        Err(_) => return Ok(false),
+    };
+    let Some(new_text) = crate::db::notes::toggle_task_in_text(&text, line_no) else {
+        return Ok(false);
+    };
+    let file_data = new_text.as_bytes().to_vec();
+    let updated = update_document_content(
+        conn,
+        base_dir,
+        id,
+        &file_data,
+        Some(&new_text),
+        None,
+        key,
+    )?;
+    Ok(updated)
+}
+
 /// Import a document: store the file blob (encrypted if key is provided), insert DB row, and index into FTS5.
 /// Returns the document ID.
 #[allow(clippy::too_many_arguments)]
@@ -884,6 +931,45 @@ mod tests {
         let missing = update_document_content(&conn, base, "missing", b"x", Some("x"), None, Some(&mk)).unwrap();
         assert!(!missing);
     }
+
+    #[test]
+    fn test_toggle_note_task_flips_checkbox_and_rebuilds_index() {
+        let mk = (0..32).collect::<Vec<u8>>();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("test.db");
+        let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
+        let base = tmp.path();
+
+        let content = "# Note\n\n- [ ] first task\n- [x] done task\nplain line\n".to_string();
+        let id = import_document(
+            &conn, base, "n1", "Note", content.as_bytes(), "text/markdown", "", "", Some(&content), Some(&mk),
+        ).unwrap();
+        assert_eq!(id, "n1");
+
+        // Line 2 is "- [ ] first task".
+        assert!(toggle_note_task(&conn, base, "n1", 2, Some(&mk)).unwrap());
+        let exported = export_document_file(&conn, base, "n1", Some(mk.as_slice())).unwrap();
+        let text = String::from_utf8(exported).unwrap();
+        assert!(text.contains("- [x] first task"), "got: {text}");
+        assert!(!text.contains("- [ ] first task"), "got: {text}");
+
+        // The task index reflects the new state.
+        let tasks = crate::db::notes::list_note_tasks(&conn, "n1").unwrap();
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks.iter().all(|t| t.is_completed));
+
+        // Toggling the same line again flips it back.
+        assert!(toggle_note_task(&conn, base, "n1", 2, Some(&mk)).unwrap());
+        let exported = export_document_file(&conn, base, "n1", Some(mk.as_slice())).unwrap();
+        let text = String::from_utf8(exported).unwrap();
+        assert!(text.contains("- [ ] first task"), "got: {text}");
+
+        // A non-task line has no toggle.
+        assert!(!toggle_note_task(&conn, base, "n1", 4, Some(&mk)).unwrap());
+        // An unknown note has no toggle.
+        assert!(!toggle_note_task(&conn, base, "missing", 0, Some(&mk)).unwrap());
+    }
+
     #[test]
     fn test_import_export_roundtrip_no_key() {
         let tmp = tempfile::TempDir::new().unwrap();

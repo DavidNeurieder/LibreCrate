@@ -138,6 +138,14 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logWarning(context, TAG, "listOpenTasks failed", e); emptyList()
         }
     }
+
+    suspend fun toggleNoteTask(id: String, lineNo: Int): Boolean = withContext(Dispatchers.IO) {
+        val result = try { handle?.toggleNoteTask(context.filesDir.absolutePath, id, lineNo) ?: false } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "toggleNoteTask failed", e); false
+        }
+        if (result) refreshAll()
+        result
+    }
     suspend fun documentCount(): Int = withContext(Dispatchers.IO) {
         listDocuments().size
     }

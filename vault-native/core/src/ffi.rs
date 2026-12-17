@@ -528,6 +528,26 @@ impl DbHandle {
         Ok(crate::db::notes::list_open_tasks(conn)?)
     }
 
+    /// Toggle the completion state of the task on `line_no` of the note
+    /// `id`. The note file is rewritten with the toggled checkbox and the
+    /// derived note indexes are rebuilt.
+    pub fn toggle_note_task(
+        &self,
+        base_dir: String,
+        id: String,
+        line_no: i32,
+    ) -> Result<bool, crate::error::Error> {
+        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::storage::toggle_note_task(
+            conn,
+            std::path::Path::new(&base_dir),
+            &id,
+            line_no,
+            state.encryption_key.as_ref().map(|k| k.as_slice()),
+        )?)
+    }
+
     pub fn update_document_content(
         &self,
         base_dir: String,
