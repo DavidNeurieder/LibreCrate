@@ -97,6 +97,17 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_document_tags_tag_id
             ON document_tags(tag_id);
 
+        CREATE TABLE IF NOT EXISTS note_links (
+            source_note_id TEXT NOT NULL,
+            target_note_id TEXT,
+            target_title TEXT NOT NULL,
+            link_text TEXT NOT NULL,
+            PRIMARY KEY (source_note_id, target_title, link_text),
+            FOREIGN KEY (source_note_id) REFERENCES documents(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_note_links_source ON note_links(source_note_id);
+        CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_note_id);
+
         CREATE TRIGGER IF NOT EXISTS meta_fts_after_insert AFTER INSERT ON documents BEGIN
             INSERT INTO documents_meta_fts(rowid, title, author, description)
             VALUES (new.rowid, new.title, new.author, new.description);
@@ -138,9 +149,10 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
 ///   2 — document_text_segments FTS index + index status columns
 ///   3 — metadata FTS index; segment text backfilled from legacy full text
 ///   4 — add `is_archived` to documents
+///   5 — add note_links table for wiki links/backlinks
 ///
 /// The version written by [`create_all_tables`].
-pub const CURRENT_SCHEMA_VERSION: i64 = 4;
+pub const CURRENT_SCHEMA_VERSION: i64 = 5;
 
 /// Migrate the schema from an older version up to [`CURRENT_SCHEMA_VERSION`].
 ///
@@ -314,6 +326,23 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                         "ALTER TABLE documents ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0",
                     )?;
                 }
+            }
+            // v4 -> v5: wiki links/backlinks index.
+            4 => {
+                conn.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS note_links (
+                        source_note_id TEXT NOT NULL,
+                        target_note_id TEXT,
+                        target_title TEXT NOT NULL,
+                        link_text TEXT NOT NULL,
+                        PRIMARY KEY (source_note_id, target_title, link_text),
+                        FOREIGN KEY (source_note_id) REFERENCES documents(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_note_links_source ON note_links(source_note_id);
+                    CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_note_id);
+                    ",
+                )?;
             }
             other => {
                 return Err(rusqlite::Error::InvalidParameterName(format!(

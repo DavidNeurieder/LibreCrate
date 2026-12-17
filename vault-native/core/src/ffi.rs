@@ -504,6 +504,18 @@ impl DbHandle {
         )?)
     }
 
+    pub fn list_note_backlinks(&self, note_id: String) -> Result<Vec<crate::db::notes::NoteLinkRow>, crate::error::Error> {
+        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::notes::list_backlinks(conn, &note_id)?)
+    }
+
+    pub fn list_note_outgoing_links(&self, note_id: String) -> Result<Vec<crate::db::notes::NoteLinkRow>, crate::error::Error> {
+        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::notes::list_outgoing_links(conn, &note_id)?)
+    }
+
     pub fn update_document_content(
         &self,
         base_dir: String,

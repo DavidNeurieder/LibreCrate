@@ -658,6 +658,11 @@ pub fn update_document_content(
         }
         None => {}
     }
+    if let Some(text) = text_content {
+        if doc.mime_type.contains("markdown") || doc.mime_type.starts_with("text/") {
+            let _ = crate::db::notes::rebuild_note_links(conn, id, text);
+        }
+    }
 
     Ok(true)
 }
@@ -730,6 +735,9 @@ pub fn import_document(
     if let Some(text) = text_content {
         if !text.trim().is_empty() {
             let _ = crate::db::fts::backfill_segments_from_text_content(conn, id, mime_type, text);
+        }
+        if mime_type.contains("markdown") || mime_type.starts_with("text/") {
+            let _ = crate::db::notes::rebuild_note_links(conn, id, text);
         }
     }
 

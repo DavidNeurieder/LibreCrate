@@ -1,4 +1,5 @@
 pub mod fts;
+pub mod notes;
 pub mod queries;
 pub mod schema;
 pub mod storage;

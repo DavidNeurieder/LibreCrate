@@ -1,0 +1,106 @@
+use rusqlite::{params, Connection, Result};
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NoteLinkRow {
+    pub source_note_id: String,
+    pub target_note_id: Option<String>,
+    pub target_title: String,
+    pub link_text: String,
+}
+
+pub fn parse_wiki_links(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        rest = &rest[start + 2..];
+        let Some(end) = rest.find("]]") else { break };
+        let inner = &rest[..end];
+        rest = &rest[end + 2..];
+        let mut parts = inner.splitn(2, '|');
+        let target = parts.next().unwrap_or("").trim();
+        let label = parts.next().unwrap_or(target).trim();
+        if target.is_empty() {
+            continue;
+        }
+        out.push((target.to_string(), if label.is_empty() { target.to_string() } else { label.to_string() }));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub fn rebuild_note_links(conn: &Connection, source_note_id: &str, text: &str) -> Result<usize> {
+    conn.execute("DELETE FROM note_links WHERE source_note_id = ?1", params![source_note_id])?;
+    let links = parse_wiki_links(text);
+    let mut count = 0usize;
+    for (target_title, link_text) in &links {
+        let target_id: Option<String> = conn
+            .query_row(
+                "SELECT id FROM documents WHERE lower(title) = lower(?1) AND mime_type = 'text/markdown' ORDER BY modified_at DESC LIMIT 1",
+                params![target_title],
+                |r| r.get(0),
+            )
+            .ok();
+        conn.execute(
+            "INSERT OR REPLACE INTO note_links (source_note_id, target_note_id, target_title, link_text)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![source_note_id, target_id, target_title, link_text],
+        )?;
+        count += 1;
+    }
+    // Resolve links pointing to this note's title.
+    let _ = conn.execute(
+        "UPDATE note_links SET target_note_id = ?1 WHERE lower(target_title) = (SELECT lower(title) FROM documents WHERE id = ?1)",
+        params![source_note_id],
+    );
+    Ok(count)
+}
+
+pub fn list_backlinks(conn: &Connection, note_id: &str) -> Result<Vec<NoteLinkRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT source_note_id, target_note_id, target_title, link_text
+         FROM note_links WHERE target_note_id = ?1 ORDER BY source_note_id",
+    )?;
+    let rows = stmt.query_map(params![note_id], |r| {
+        Ok(NoteLinkRow { source_note_id: r.get(0)?, target_note_id: r.get(1)?, target_title: r.get(2)?, link_text: r.get(3)? })
+    })?.filter_map(|r| r.ok()).collect();
+    Ok(rows)
+}
+
+pub fn list_outgoing_links(conn: &Connection, note_id: &str) -> Result<Vec<NoteLinkRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT source_note_id, target_note_id, target_title, link_text
+         FROM note_links WHERE source_note_id = ?1 ORDER BY target_title",
+    )?;
+    let rows = stmt.query_map(params![note_id], |r| {
+        Ok(NoteLinkRow { source_note_id: r.get(0)?, target_note_id: r.get(1)?, target_title: r.get(2)?, link_text: r.get(3)? })
+    })?.filter_map(|r| r.ok()).collect();
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::schema::create_all_tables;
+
+    #[test]
+    fn parse_links_basic() {
+        let links = parse_wiki_links("see [[Roadmap]] and [[Daily|today]]");
+        assert_eq!(links, vec![("Daily".into(), "today".into()), ("Roadmap".into(), "Roadmap".into())]);
+    }
+
+    #[test]
+    fn rebuild_and_list_links() {
+        let conn = Connection::open_in_memory().unwrap();
+        create_all_tables(&conn).unwrap();
+        conn.execute("INSERT INTO documents (id,title,file_name,mime_type,file_path,file_size,page_count,author,description,imported_at,last_opened_at) VALUES ('a','A','a.md','text/markdown','files/a',0,0,'','',0,0)", []).unwrap();
+        conn.execute("INSERT INTO documents (id,title,file_name,mime_type,file_path,file_size,page_count,author,description,imported_at,last_opened_at) VALUES ('b','Roadmap','b.md','text/markdown','files/b',0,0,'','',0,0)", []).unwrap();
+        rebuild_note_links(&conn, "a", "Link to [[Roadmap]]").unwrap();
+        let out = list_outgoing_links(&conn, "a").unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].target_note_id.as_deref(), Some("b"));
+        let back = list_backlinks(&conn, "b").unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].source_note_id, "a");
+    }
+}
