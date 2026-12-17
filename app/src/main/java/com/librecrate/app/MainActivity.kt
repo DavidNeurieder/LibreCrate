@@ -86,7 +86,9 @@ class MainActivity : ComponentActivity() {
                                 startDestination = startDestination,
                                 onUnlocked = { /* handled in NavGraph */ },
                                 pendingImportUris = pendingImportUris.value,
+                                pendingSharedText = pendingSharedText.value,
                                 onPendingImportConsumed = { pendingImportUris.value = emptyList() },
+                                onPendingSharedTextConsumed = { pendingSharedText.value = null },
                                 onImportUrisSelected = { pendingImportUris.value = it },
                             )
                         }
@@ -114,17 +116,21 @@ class MainActivity : ComponentActivity() {
     private fun handleShareIntent(intent: Intent) {
         when (intent.action) {
             Intent.ACTION_SEND -> {
-                if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    val uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                    if (uri != null && uri.scheme == "content") {
-                        pendingImportUris.value = listOf(uri)
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
+                val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+                val streamUri = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (sharedText != null && intent.type?.startsWith("text/") == true && streamUri == null) {
+                    val content = if (sharedSubject.isNotEmpty() && !sharedText.startsWith(sharedSubject)) {
+                        "# $sharedSubject\n\n$sharedText"
+                    } else {
+                        sharedText
                     }
-                } else {
-                    @Suppress("DEPRECATION")
-                    val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                    if (uri != null && uri.scheme == "content") {
-                        pendingImportUris.value = listOf(uri)
-                    }
+                    pendingSharedText.value = content
+                    return
+                }
+                val uri = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (uri != null && uri.scheme == "content") {
+                    pendingImportUris.value = listOf(uri)
                 }
             }
             Intent.ACTION_SEND_MULTIPLE -> {

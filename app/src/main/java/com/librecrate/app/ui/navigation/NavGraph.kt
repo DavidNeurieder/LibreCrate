@@ -36,7 +36,9 @@ fun LibreCrateNavGraph(
     startDestination: String,
     onUnlocked: () -> Unit,
     pendingImportUris: List<Uri> = emptyList(),
+    pendingSharedText: String? = null,
     onPendingImportConsumed: () -> Unit = {},
+    onPendingSharedTextConsumed: () -> Unit = {},
     onImportUrisSelected: (List<Uri>) -> Unit,
 ) {
     NavHost(
@@ -73,7 +75,9 @@ fun LibreCrateNavGraph(
                     navController.navigate(Routes.newNote())
                 },
                 pendingImportUris = pendingImportUris,
+                pendingSharedText = pendingSharedText,
                 onPendingImportConsumed = onPendingImportConsumed,
+                onPendingSharedTextConsumed = onPendingSharedTextConsumed,
                 onImportUrisSelected = onImportUrisSelected,
             )
         }

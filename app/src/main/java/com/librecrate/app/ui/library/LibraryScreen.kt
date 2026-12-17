@@ -131,6 +131,14 @@ fun LibraryScreen(
             onPendingImportConsumed()
         }
     }
+    LaunchedEffect(pendingSharedText, viewModel.isVaultOpen) {
+        val text = pendingSharedText
+        if (!text.isNullOrBlank() && viewModel.isVaultOpen) {
+            val id = viewModel.createNoteFromSharedText(text)
+            onPendingSharedTextConsumed()
+            onDocumentClick(id)
+        }
+    }
 
     Scaffold(
         topBar = {

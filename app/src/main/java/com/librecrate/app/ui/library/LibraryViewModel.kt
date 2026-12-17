@@ -156,6 +156,24 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
         return id
     }
 
+    suspend fun createNoteFromSharedText(text: String): String {
+        val firstLine = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        val title = firstLine.removePrefix("#").trim().take(80).ifBlank {
+            "Shared note ${java.time.LocalDate.now()}"
+        }
+        val id = java.util.UUID.randomUUID().toString()
+        vault.importDocument(
+            id = id,
+            title = title,
+            fileData = text.toByteArray(),
+            mimeType = "text/markdown",
+            author = "",
+            description = title,
+            textContent = text,
+        )
+        return id
+    }
+
     /**
      * False while the vault is locked. Imports have to wait for it: the system
      * picker backgrounds the app, which locks the vault, so a selection made in
