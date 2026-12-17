@@ -37,6 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
@@ -146,15 +149,37 @@ fun NoteEditor(
         }
     }
 
-    // Best-effort flush when leaving the editor.
+    // Best-effort flush when leaving the editor or app goes to background.
     val latestEditor by rememberUpdatedState(editor)
     val latestLoaded by rememberUpdatedState(loaded)
     val latestSaved by rememberUpdatedState(lastSavedText)
-    DisposableEffect(document.id) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(document.id, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                val text = latestEditor.text
+                if (latestLoaded && text != latestSaved) {
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            vault.updateDocumentContent(
+                                id = document.id,
+                                fileData = text.toByteArray(),
+                                textContent = text,
+                                description = text.take(200),
+                            )
+                        } catch (_: CancellationException) {
+                        } catch (e: Exception) {
+                            ErrorLogger.logWarning(context, "NoteEditor", "Flush save failed", e)
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             val text = latestEditor.text
             if (latestLoaded && text != latestSaved) {
-                // Fire-and-forget; repository uses app-scoped IO.
                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                     try {
                         vault.updateDocumentContent(
