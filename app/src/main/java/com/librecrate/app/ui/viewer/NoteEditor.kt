@@ -17,8 +17,10 @@ import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.Title
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,6 +86,16 @@ fun NoteEditor(
     var saveState by remember(document.id) { mutableStateOf(SaveState.Idle) }
     val scope = rememberCoroutineScope()
 
+    // Undo/redo history: undoStack holds text versions that can be stepped
+    // back to; redoStack holds versions to step forward to again.
+    val undoStack = remember { mutableStateListOf<String>() }
+    val redoStack = remember { mutableStateListOf<String>() }
+    var committedHistory by remember { mutableStateOf<String?>(null) }
+    var applyingHistory by remember { mutableStateOf(false) }
+    var showFindReplace by remember(document.id) { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var replaceQuery by remember { mutableStateOf("") }
+
     LaunchedEffect(document.id, filePath) {
         val content = withContext(Dispatchers.IO) {
             try {
@@ -121,6 +134,36 @@ fun NoteEditor(
                 saveState = SaveState.Error
             }
         }
+    }
+
+    // Record undo history: every new text version becomes undoable.
+    LaunchedEffect(editor.text) {
+        if (!applyingHistory && editor.text != committedHistory) {
+            val prev = committedHistory
+            if (prev != null) undoStack.add(prev)
+            redoStack.clear()
+            committedHistory = editor.text
+        }
+    }
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        val prev = undoStack.removeAt(undoStack.lastIndex)
+        redoStack.add(editor.text)
+        applyingHistory = true
+        editor = TextFieldValue(prev, TextRange(prev.length))
+        applyingHistory = false
+        committedHistory = prev
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        val next = redoStack.removeAt(redoStack.lastIndex)
+        undoStack.add(editor.text)
+        applyingHistory = true
+        editor = TextFieldValue(next, TextRange(next.length))
+        applyingHistory = false
+        committedHistory = next
     }
 
     // Autosave after edits.
@@ -282,7 +325,10 @@ fun NoteEditor(
             ModeButton("Edit", mode == EditorMode.Edit) { mode = EditorMode.Edit }
             ModeButton("Split", mode == EditorMode.Split) { mode = EditorMode.Split }
             ModeButton("Preview", mode == EditorMode.Preview) { mode = EditorMode.Preview }
+            ModeButton("Undo", undoStack.isNotEmpty()) { undo() }
+            ModeButton("Redo", redoStack.isNotEmpty()) { redo() }
             Spacer(Modifier.weight(1f))
+            ModeButton("Find", showFindReplace) { showFindReplace = !showFindReplace }
             ModeButton("Links", showLinks) {
                 showLinks = !showLinks
                 if (showLinks) {
@@ -377,6 +423,46 @@ fun NoteEditor(
                 ),
             ) { Text(if (saveState == SaveState.Saving) "Saving..." else "Save") }
         }
+    }
+
+    if (showFindReplace) {
+        AlertDialog(
+            onDismissRequest = { showFindReplace = false },
+            title = { Text("Find and replace") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = findQuery,
+                        onValueChange = { findQuery = it },
+                        label = { Text("Find") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = replaceQuery,
+                        onValueChange = { replaceQuery = it },
+                        label = { Text("Replace with") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val find = findQuery
+                    if (find.isNotEmpty() && find != editor.text) {
+                        val newText = editor.text.replace(find, replaceQuery)
+                        if (newText != editor.text) {
+                            editor = TextFieldValue(newText, TextRange(newText.length))
+                        }
+                    }
+                    showFindReplace = false
+                }) { Text("Replace all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFindReplace = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 
