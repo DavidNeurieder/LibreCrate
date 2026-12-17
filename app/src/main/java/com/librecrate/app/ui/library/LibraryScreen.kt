@@ -85,6 +85,7 @@ fun LibraryScreen(
     onDocumentClickWithPage: (String, Int) -> Unit,
     onSettingsClick: () -> Unit,
     onTasksClick: () -> Unit = {},
+    onDailyClick: () -> Unit = {},
     onNewNoteClick: () -> Unit = {},
     pendingImportUris: List<Uri> = emptyList(),
     pendingSharedText: String? = null,
@@ -327,10 +328,7 @@ fun LibraryScreen(
                         text = { Text("Daily note") },
                         onClick = {
                             fabExpanded = false
-                            scope.launch {
-                                val id = viewModel.createOrOpenDailyNote()
-                                onDocumentClick(id)
-                            }
+                            onDailyClick()
                         },
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)

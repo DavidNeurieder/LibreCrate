@@ -8,6 +8,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.librecrate.app.ui.collection.CollectionScreen
+import com.librecrate.app.ui.daily.DailyScreen
 import com.librecrate.app.ui.library.LibraryScreen
 import com.librecrate.app.ui.export.ExportScreen
 import com.librecrate.app.ui.settings.SettingsScreen
@@ -26,6 +27,7 @@ object Routes {
     const val COLLECTIONS = "collections"
     const val TAGS = "tags"
     const val TASKS = "tasks"
+    const val DAILY = "daily"
 
     fun viewer(documentId: String, pageNumber: Int = -1) = "viewer/$documentId?pageNumber=$pageNumber"
     fun newNote() = "viewer/${java.util.UUID.randomUUID()}?isNewNote=true"
@@ -73,6 +75,7 @@ fun LibreCrateNavGraph(
                 },
                 onSettingsClick = { navController.navigate(Routes.SETTINGS) },
                 onTasksClick = { navController.navigate(Routes.TASKS) },
+                onDailyClick = { navController.navigate(Routes.DAILY) },
                 onNewNoteClick = {
                     navController.navigate(Routes.newNote())
                 },
@@ -97,6 +100,12 @@ fun LibreCrateNavGraph(
         }
         composable(Routes.TASKS) {
             com.librecrate.app.ui.tasks.TasksScreen(
+                onBack = { navController.popBackStack() },
+                onOpenNote = { navController.navigate(Routes.viewer(it)) },
+            )
+        }
+        composable(Routes.DAILY) {
+            DailyScreen(
                 onBack = { navController.popBackStack() },
                 onOpenNote = { navController.navigate(Routes.viewer(it)) },
             )
