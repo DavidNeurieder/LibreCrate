@@ -98,6 +98,7 @@ fun LibraryScreen(
     val selectedSort by viewModel.selectedSort.collectAsState()
     val filterType by viewModel.filterType.collectAsState()
     val favoritesOnly by viewModel.favoritesOnly.collectAsState()
+    val showArchivedOnly by viewModel.showArchivedOnly.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val thumbnails by viewModel.thumbnails.collectAsState()
 
@@ -366,6 +367,11 @@ fun LibraryScreen(
                         )
                     },
                 )
+                FilterChip(
+                    selected = showArchivedOnly,
+                    onClick = { viewModel.setShowArchivedOnly(!showArchivedOnly) },
+                    label = { Text("Archived") },
+                )
             }
 
             if (isLoading) {
@@ -406,12 +412,14 @@ fun LibraryScreen(
                 }
             } else if (documents.isEmpty()) {
                 EmptyState(
-                    icon = if (searchQuery.isNotBlank() || filterType != null || favoritesOnly)
+                    icon = if (searchQuery.isNotBlank() || filterType != null || favoritesOnly || showArchivedOnly)
                         Icons.Filled.Search else Icons.Outlined.Bookmarks,
                     title = if (searchQuery.isNotBlank()) "No results found"
+                    else if (showArchivedOnly) "No archived documents"
                     else if (favoritesOnly) "No favorite documents"
                     else "No documents yet",
                     subtitle = if (searchQuery.isNotBlank()) "Try a different search term"
+                    else if (showArchivedOnly) "Archived notes and documents will appear here"
                     else if (favoritesOnly) "Tap the heart icon to add favorites"
                     else "Tap + to add your first document",
                 )
