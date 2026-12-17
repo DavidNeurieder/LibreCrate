@@ -466,9 +466,13 @@ fun ViewerScreen(
                         }
                         DocumentType.EPUB -> {
                             LaunchedEffect(file) {
+                                val path = file.absolutePath
+                                // Hand off the temp file to the activity; avoid deleting it
+                                // during the navigation/pop race.
+                                viewModel.releaseDecryptedFile()
                                 EpubReaderActivity.start(
                                     context = context,
-                                    decryptedFilePath = file.absolutePath,
+                                    decryptedFilePath = path,
                                     documentId = doc.id,
                                     targetSection = if (jumpPage >= 0) jumpPage else null,
                                 )

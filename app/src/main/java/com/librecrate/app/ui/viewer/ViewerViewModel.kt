@@ -69,6 +69,12 @@ class ViewerViewModel @JvmOverloads constructor(
             _document.value = doc
             val decrypted = withContext(ioDispatcher) {
                 val fileData = vault.exportDocumentFile(doc.id) ?: return@withContext null
+                // Best-effort cleanup of stale decrypted viewer files (left behind when
+                // a file was handed off to EpubReaderActivity). Avoid deleting recent files.
+                app.cacheDir.listFiles { f -> f.name.startsWith("viewer_") }?.forEach { stale ->
+                    val ageMs = System.currentTimeMillis() - stale.lastModified()
+                    if (ageMs > 60 * 60 * 1000L) runCatching { stale.delete() }
+                }
                 val tempFile = File(app.cacheDir, "viewer_${doc.id}_${doc.fileName}")
                 if (tempFile.exists()) tempFile.delete()
                 tempFile.deleteOnExit()
@@ -188,6 +194,14 @@ class ViewerViewModel @JvmOverloads constructor(
         super.onCleared()
         cleanupTempFiles()
     }
+    /**
+     * Release ownership of the decrypted temp file without deleting it.
+     * Used when handing the file to a separate Activity (e.g. EPUB reader).
+     */
+    fun releaseDecryptedFile() {
+        _decryptedFile.value = null
+    }
+
     fun cleanupTempFiles() {
         _decryptedFile.value?.let { file ->
             try { if (file.exists()) file.delete() } catch (e: Exception) { ErrorLogger.logWarning(app, TAG, "cleanupTempFiles failed", e) }
