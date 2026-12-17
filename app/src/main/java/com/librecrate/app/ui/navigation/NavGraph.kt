@@ -25,6 +25,7 @@ object Routes {
     const val EXPORT = "export"
     const val COLLECTIONS = "collections"
     const val TAGS = "tags"
+    const val TASKS = "tasks"
 
     fun viewer(documentId: String, pageNumber: Int = -1) = "viewer/$documentId?pageNumber=$pageNumber"
     fun newNote() = "viewer/${java.util.UUID.randomUUID()}?isNewNote=true"
@@ -71,6 +72,7 @@ fun LibreCrateNavGraph(
                     navController.navigate(Routes.viewer(docId, pageNumber))
                 },
                 onSettingsClick = { navController.navigate(Routes.SETTINGS) },
+                onTasksClick = { navController.navigate(Routes.TASKS) },
                 onNewNoteClick = {
                     navController.navigate(Routes.newNote())
                 },
@@ -91,6 +93,12 @@ fun LibreCrateNavGraph(
             TagScreen(
                 onBack = { navController.popBackStack() },
                 onTagClick = { },
+            )
+        }
+        composable(Routes.TASKS) {
+            com.librecrate.app.ui.tasks.TasksScreen(
+                onBack = { navController.popBackStack() },
+                onOpenNote = { navController.navigate(Routes.viewer(it)) },
             )
         }
         composable(Routes.SETTINGS) {

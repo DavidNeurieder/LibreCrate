@@ -154,3 +154,39 @@ pub fn list_note_tasks(conn: &Connection, note_id: &str) -> Result<Vec<NoteTaskR
     })?.filter_map(|r| r.ok()).collect();
     Ok(rows)
 }
+
+pub fn toggle_task_in_text(text: &str, line_no: i32) -> Option<String> {
+    let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+    let idx = line_no as usize;
+    let line = lines.get(idx)?.clone();
+    let trimmed = line.trim_start();
+    let prefix_len = line.len() - trimmed.len();
+    let prefix = &line[..prefix_len];
+    let new_trimmed = if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
+        format!("- [x] {}", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("- [x] ") {
+        format!("- [ ] {}", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("- [X] ") {
+        format!("- [ ] {}", rest)
+    } else {
+        return None;
+    };
+    lines[idx] = format!("{}{}", prefix, new_trimmed);
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') { out.push('\n'); }
+    Some(out)
+}
+
+pub fn list_open_tasks(conn: &Connection) -> Result<Vec<NoteTaskRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.note_id, t.line_no, t.text, t.is_completed
+         FROM note_tasks t
+         JOIN documents d ON d.id = t.note_id
+         WHERE t.is_completed = 0 AND d.is_archived = 0
+         ORDER BY d.modified_at DESC, t.line_no ASC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(NoteTaskRow { note_id: r.get(0)?, line_no: r.get(1)?, text: r.get(2)?, is_completed: r.get::<_, i32>(3)? != 0 })
+    })?.filter_map(|r| r.ok()).collect();
+    Ok(rows)
+}

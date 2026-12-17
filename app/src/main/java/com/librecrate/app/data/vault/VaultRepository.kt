@@ -132,6 +132,12 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logWarning(context, TAG, "listNoteTasks failed", e); emptyList()
         }
     }
+
+    suspend fun listOpenTasks(): List<NoteTaskRow> = withContext(Dispatchers.IO) {
+        try { handle?.listOpenTasks() ?: emptyList() } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "listOpenTasks failed", e); emptyList()
+        }
+    }
     suspend fun documentCount(): Int = withContext(Dispatchers.IO) {
         listDocuments().size
     }

@@ -81,9 +81,12 @@ fun LibraryScreen(
     onDocumentClick: (String) -> Unit,
     onDocumentClickWithPage: (String, Int) -> Unit,
     onSettingsClick: () -> Unit,
+    onTasksClick: () -> Unit = {},
     onNewNoteClick: () -> Unit = {},
     pendingImportUris: List<Uri> = emptyList(),
+    pendingSharedText: String? = null,
     onPendingImportConsumed: () -> Unit = {},
+    onPendingSharedTextConsumed: () -> Unit = {},
     viewModel: LibraryViewModel = viewModel(),
     // Hands the picker selection to the owner of the screen. MainActivity keeps
     // it in activity-level state so the import survives the vault locking
@@ -264,6 +267,16 @@ fun LibraryScreen(
                         },
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Tasks") },
+                        onClick = {
+                            fabExpanded = false
+                            onTasksClick()
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Search, contentDescription = null)
                         },
                     )
                 }
