@@ -74,6 +74,7 @@ fun ViewerScreen(
     onBack: () -> Unit,
     viewModel: ViewerViewModel = viewModel(),
     onDocumentNotFound: () -> Unit = {},
+    onOpenNote: (String) -> Unit = {},
 ) {
     val document by viewModel.document.collectAsState()
     val decryptedFile by viewModel.decryptedFile.collectAsState()
@@ -498,6 +499,7 @@ fun ViewerScreen(
                         DocumentType.NOTE -> NoteEditor(
                             document = doc,
                             filePath = file.absolutePath,
+                            onOpenNote = onOpenNote,
                         )
                         DocumentType.IMAGE -> ImageViewer(file = file, document = doc)
                         DocumentType.UNKNOWN -> EmptyState(

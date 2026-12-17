@@ -2,6 +2,7 @@ package com.librecrate.app.ui.viewer
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,8 @@ import org.commonmark.node.Node
 import org.commonmark.parser.Parser
 import org.commonmark.renderer.html.HtmlRenderer
 import java.io.File
+import uniffi.vault_native.NoteLinkRow
+import uniffi.vault_native.NoteTaskRow
 
 private enum class SaveState { Idle, Dirty, Saving, Saved, Error }
 private enum class EditorMode { Edit, Split, Preview }
@@ -66,6 +69,7 @@ private enum class EditorMode { Edit, Split, Preview }
 fun NoteEditor(
     document: Document,
     filePath: String,
+    onOpenNote: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as LibreCrateApplication
@@ -200,9 +204,52 @@ fun NoteEditor(
 
     var mode by remember(document.id) { mutableStateOf(EditorMode.Split) }
     var showLinks by remember(document.id) { mutableStateOf(false) }
-    var linksText by remember(document.id) { mutableStateOf("") }
-    var tasksText by remember(document.id) { mutableStateOf("") }
+    var outgoingLinks by remember { mutableStateOf<List<NoteLinkRow>>(emptyList()) }
+    var backlinks by remember { mutableStateOf<List<NoteLinkRow>>(emptyList()) }
+    var noteTasks by remember { mutableStateOf<List<NoteTaskRow>>(emptyList()) }
     val (wordCount, charCount) = remember(editor.text) { counts(editor.text) }
+
+    fun toggleTask(task: NoteTaskRow) {
+        scope.launch {
+            val ok = vault.toggleNoteTask(document.id, task.lineNo)
+            if (ok) {
+                noteTasks = vault.listNoteTasks(document.id)
+                // Keep the editor text in sync when the editor has not
+                // diverged from the saved state.
+                val newText = vault.exportDocumentFile(document.id)?.decodeToString()
+                if (newText != null && editor.text == lastSavedText) {
+                    editor = TextFieldValue(newText, TextRange(newText.length))
+                    lastSavedText = newText
+                }
+            }
+        }
+    }
+
+    fun createNoteFromLink(title: String) {
+        scope.launch {
+            val existing = withContext(Dispatchers.IO) {
+                vault.listDocuments().firstOrNull { it.title == title }
+            }
+            if (existing != null) {
+                onOpenNote(existing.id)
+                return@launch
+            }
+            val id = java.util.UUID.randomUUID().toString()
+            val content = "# $title\n"
+            val newId = withContext(Dispatchers.IO) {
+                vault.importDocument(
+                    id = id,
+                    title = title,
+                    fileData = content.toByteArray(),
+                    mimeType = "text/markdown",
+                    author = "",
+                    description = title,
+                    textContent = content,
+                )
+            }
+            if (newId != null) onOpenNote(newId)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -240,17 +287,9 @@ fun NoteEditor(
                 showLinks = !showLinks
                 if (showLinks) {
                     scope.launch {
-                        val out = vault.listNoteOutgoingLinks(document.id)
-                        val back = vault.listNoteBacklinks(document.id)
-                        val tasks = vault.listNoteTasks(document.id)
-                        linksText = buildString {
-                            appendLine("Outgoing:")
-                            if (out.isEmpty()) appendLine("- (none)") else out.forEach { appendLine("- [[${it.targetTitle}]]${if (it.targetNoteId == null) " (unresolved)" else ""}") }
-                            appendLine()
-                            appendLine("Backlinks:")
-                            if (back.isEmpty()) appendLine("- (none)") else back.forEach { appendLine("- ${it.sourceNoteId}") }
-                        }.trim()
-                        tasksText = if (tasks.isEmpty()) "No tasks" else tasks.joinToString("\n") { t -> (if (t.isCompleted) "- [x] " else "- [ ] ") + t.text }
+                        outgoingLinks = vault.listNoteOutgoingLinks(document.id)
+                        backlinks = vault.listNoteBacklinks(document.id)
+                        noteTasks = vault.listNoteTasks(document.id)
                     }
                 }
             }
@@ -259,10 +298,25 @@ fun NoteEditor(
         if (showLinks) {
             Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                 Text("Links", style = MaterialTheme.typography.labelLarge)
-                Text(linksText.ifBlank { "Loading..." }, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.size(8.dp))
-                Text("Tasks", style = MaterialTheme.typography.labelLarge)
-                Text(tasksText.ifBlank { "Loading..." }, style = MaterialTheme.typography.bodySmall)
+                Text("Outgoing:", style = MaterialTheme.typography.labelMedium)
+                if (outgoingLinks.isEmpty()) Text("- (none)", style = MaterialTheme.typography.bodySmall)
+                outgoingLinks.forEach { link ->
+                    val targetId = link.targetNoteId
+                    val label = if (targetId == null) "- ${link.linkText} (unresolved)" else "- ${link.linkText} → ${link.targetTitle}"
+                    val onClick = if (targetId == null) { { createNoteFromLink(link.targetTitle) } } else { { onOpenNote(targetId) } }
+                    SimpleTextRow(label, onClick)
+                }
+                Text("Backlinks:", style = MaterialTheme.typography.labelMedium)
+                if (backlinks.isEmpty()) Text("- (none)", style = MaterialTheme.typography.bodySmall)
+                backlinks.forEach { link ->
+                    SimpleTextRow("- ${link.sourceNoteId}", { onOpenNote(link.sourceNoteId) })
+                }
+                Text("Tasks:", style = MaterialTheme.typography.labelMedium)
+                if (noteTasks.isEmpty()) Text("No tasks", style = MaterialTheme.typography.bodySmall)
+                noteTasks.forEach { task ->
+                    val label = (if (task.isCompleted) "☑ " else "☐ ") + task.text
+                    SimpleTextRow(label, { toggleTask(task) })
+                }
             }
             HorizontalDivider()
         }
@@ -332,6 +386,15 @@ private fun SaveState.label(): String = when (this) {
     SaveState.Saving -> "Saving"
     SaveState.Saved -> "Saved"
     SaveState.Error -> "Save failed"
+}
+
+@Composable
+private fun SimpleTextRow(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.clickable { onClick() }.padding(vertical = 2.dp),
+    )
 }
 
 @Composable

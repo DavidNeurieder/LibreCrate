@@ -126,6 +126,7 @@ fun LibreCrateNavGraph(
                 targetPage = backStackEntry.arguments?.getInt("pageNumber") ?: -1,
                 onBack = { navController.popBackStack() },
                 onDocumentNotFound = { navController.popBackStack() },
+                onOpenNote = { id -> navController.navigate(Routes.viewer(id)) },
             )
         }
     }

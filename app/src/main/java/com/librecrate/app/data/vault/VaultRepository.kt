@@ -139,6 +139,12 @@ class VaultRepository(private val context: Context) {
         }
     }
 
+    suspend fun listAllTasks(): List<NoteTaskRow> = withContext(Dispatchers.IO) {
+        try { handle?.listAllTasks() ?: emptyList() } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "listAllTasks failed", e); emptyList()
+        }
+    }
+
     suspend fun toggleNoteTask(id: String, lineNo: Int): Boolean = withContext(Dispatchers.IO) {
         val result = try { handle?.toggleNoteTask(context.filesDir.absolutePath, id, lineNo) ?: false } catch (e: Exception) {
             ErrorLogger.logWarning(context, TAG, "toggleNoteTask failed", e); false

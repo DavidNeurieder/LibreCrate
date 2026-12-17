@@ -6,8 +6,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -20,6 +24,7 @@ fun TasksScreen(
     viewModel: TasksViewModel = viewModel(),
 ) {
     val tasks by viewModel.tasks.collectAsState()
+    val filter by viewModel.filter.collectAsState()
     LaunchedEffect(Unit) { viewModel.load() }
     Scaffold(topBar = {
         TopAppBar(
@@ -27,19 +32,64 @@ fun TasksScreen(
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } }
         )
     }) { padding ->
-        if (tasks.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                Text("No open tasks")
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = filter == TaskFilter.OPEN,
+                    onClick = { viewModel.setFilter(TaskFilter.OPEN) },
+                    label = { Text("Open") },
+                )
+                FilterChip(
+                    selected = filter == TaskFilter.DONE,
+                    onClick = { viewModel.setFilter(TaskFilter.DONE) },
+                    label = { Text("Done") },
+                )
+                FilterChip(
+                    selected = filter == TaskFilter.ALL,
+                    onClick = { viewModel.setFilter(TaskFilter.ALL) },
+                    label = { Text("All") },
+                )
             }
-        } else {
-            LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(tasks, key = { it.noteId + ":" + it.lineNo }) { task ->
-                    ListItem(
-                        headlineContent = { Text(task.text) },
-                        supportingContent = { Text(task.noteId.take(8)) },
-                        modifier = Modifier.clickable { onOpenNote(task.noteId) }
-                    )
-                    HorizontalDivider()
+            if (tasks.isEmpty()) {
+                Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("No tasks")
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(tasks, key = { it.noteId + ":" + it.lineNo }) { task ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenNote(task.noteId) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (task.isCompleted) Icons.Filled.Check else Icons.Filled.Circle,
+                                contentDescription = if (task.isCompleted) "Completed" else "Open",
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(task.text, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { viewModel.toggleTask(task) }) {
+                                Icon(
+                                    imageVector = if (task.isCompleted) Icons.Filled.Close else Icons.Filled.Check,
+                                    contentDescription = if (task.isCompleted) "Reopen" else "Mark done",
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                    }
                 }
             }
         }

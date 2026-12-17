@@ -528,6 +528,12 @@ impl DbHandle {
         Ok(crate::db::notes::list_open_tasks(conn)?)
     }
 
+    pub fn list_all_tasks(&self) -> Result<Vec<crate::db::notes::NoteTaskRow>, crate::error::Error> {
+        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::notes::list_all_tasks(conn)?)
+    }
+
     /// Toggle the completion state of the task on `line_no` of the note
     /// `id`. The note file is rewritten with the toggled checkbox and the
     /// derived note indexes are rebuilt.

@@ -90,6 +90,23 @@ mod tests {
     }
 
     #[test]
+    fn list_all_tasks_returns_open_and_done() {
+        let conn = Connection::open_in_memory().unwrap();
+        create_all_tables(&conn).unwrap();
+        crate::db::schema::migrate_schema(&conn).unwrap();
+        conn.execute("INSERT INTO documents (id,title,file_name,mime_type,file_path,file_size,page_count,author,description,imported_at,last_opened_at) VALUES ('a','A','a.md','text/markdown','files/a',0,0,'','',0,0)", []).unwrap();
+        let text = "- [ ] open task\n- [x] done task\n".to_string();
+        rebuild_note_tasks(&conn, "a", &text).unwrap();
+        let all = list_all_tasks(&conn).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().any(|t| !t.is_completed));
+        assert!(all.iter().any(|t| t.is_completed));
+        let open = list_open_tasks(&conn).unwrap();
+        assert_eq!(open.len(), 1);
+        assert!(!open[0].is_completed);
+    }
+
+    #[test]
     fn rebuild_and_list_links() {
         let conn = Connection::open_in_memory().unwrap();
         create_all_tables(&conn).unwrap();
@@ -175,6 +192,20 @@ pub fn toggle_task_in_text(text: &str, line_no: i32) -> Option<String> {
     let mut out = lines.join("\n");
     if text.ends_with('\n') { out.push('\n'); }
     Some(out)
+}
+
+pub fn list_all_tasks(conn: &Connection) -> Result<Vec<NoteTaskRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.note_id, t.line_no, t.text, t.is_completed
+         FROM note_tasks t
+         JOIN documents d ON d.id = t.note_id
+         WHERE d.is_archived = 0
+         ORDER BY d.modified_at DESC, t.line_no ASC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(NoteTaskRow { note_id: r.get(0)?, line_no: r.get(1)?, text: r.get(2)?, is_completed: r.get::<_, i32>(3)? != 0 })
+    })?.filter_map(|r| r.ok()).collect();
+    Ok(rows)
 }
 
 pub fn list_open_tasks(conn: &Connection) -> Result<Vec<NoteTaskRow>> {
