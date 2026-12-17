@@ -152,12 +152,16 @@ fun ViewerScreen(
                 Column {
                     OutlinedTextField(
                         value = inDocQuery,
-                        onValueChange = {
-                            inDocQuery = it
-                            viewModel.searchInDocument(it)
-                        },
+                        onValueChange = { inDocQuery = it },
                         label = { Text("Search text") },
                         singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onSearch = { viewModel.searchInDocument(inDocQuery) },
+                            onDone = { viewModel.searchInDocument(inDocQuery) },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
