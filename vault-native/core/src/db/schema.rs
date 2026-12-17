@@ -344,6 +344,23 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                     ",
                 )?;
             }
+            // v5 -> v6: markdown tasks index.
+            5 => {
+                conn.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS note_tasks (
+                        note_id TEXT NOT NULL,
+                        line_no INTEGER NOT NULL,
+                        text TEXT NOT NULL,
+                        is_completed INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY (note_id, line_no),
+                        FOREIGN KEY (note_id) REFERENCES documents(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_note_tasks_note ON note_tasks(note_id);
+                    CREATE INDEX IF NOT EXISTS idx_note_tasks_done ON note_tasks(is_completed);
+                    ",
+                )?;
+            }
             other => {
                 return Err(rusqlite::Error::InvalidParameterName(format!(
                     "no migration path from schema version {other} to {CURRENT_SCHEMA_VERSION}"

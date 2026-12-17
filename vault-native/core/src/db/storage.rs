@@ -661,6 +661,7 @@ pub fn update_document_content(
     if let Some(text) = text_content {
         if doc.mime_type.contains("markdown") || doc.mime_type.starts_with("text/") {
             let _ = crate::db::notes::rebuild_note_links(conn, id, text);
+            let _ = crate::db::notes::rebuild_note_tasks(conn, id, text);
         }
     }
 
@@ -738,6 +739,7 @@ pub fn import_document(
         }
         if mime_type.contains("markdown") || mime_type.starts_with("text/") {
             let _ = crate::db::notes::rebuild_note_links(conn, id, text);
+            let _ = crate::db::notes::rebuild_note_tasks(conn, id, text);
         }
     }
 

@@ -104,3 +104,53 @@ mod tests {
         assert_eq!(back[0].source_note_id, "a");
     }
 }
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NoteTaskRow {
+    pub note_id: String,
+    pub line_no: i32,
+    pub text: String,
+    pub is_completed: bool,
+}
+
+pub fn parse_tasks(text: &str) -> Vec<(i32, bool, String)> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let (done, rest) = if let Some(r) = trimmed.strip_prefix("- [x] ") {
+            (true, r)
+        } else if let Some(r) = trimmed.strip_prefix("- [X] ") {
+            (true, r)
+        } else if let Some(r) = trimmed.strip_prefix("- [ ] ") {
+            (false, r)
+        } else {
+            continue;
+        };
+        let t = rest.trim();
+        if !t.is_empty() {
+            out.push((i as i32, done, t.to_string()));
+        }
+    }
+    out
+}
+
+pub fn rebuild_note_tasks(conn: &Connection, note_id: &str, text: &str) -> Result<usize> {
+    conn.execute("DELETE FROM note_tasks WHERE note_id = ?1", params![note_id])?;
+    let mut count = 0usize;
+    for (line_no, done, task_text) in parse_tasks(text) {
+        conn.execute(
+            "INSERT OR REPLACE INTO note_tasks (note_id, line_no, text, is_completed) VALUES (?1, ?2, ?3, ?4)",
+            params![note_id, line_no, task_text, done as i32],
+        )?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+pub fn list_note_tasks(conn: &Connection, note_id: &str) -> Result<Vec<NoteTaskRow>> {
+    let mut stmt = conn.prepare("SELECT note_id, line_no, text, is_completed FROM note_tasks WHERE note_id = ?1 ORDER BY line_no")?;
+    let rows = stmt.query_map(params![note_id], |r| {
+        Ok(NoteTaskRow { note_id: r.get(0)?, line_no: r.get(1)?, text: r.get(2)?, is_completed: r.get::<_, i32>(3)? != 0 })
+    })?.filter_map(|r| r.ok()).collect();
+    Ok(rows)
+}
