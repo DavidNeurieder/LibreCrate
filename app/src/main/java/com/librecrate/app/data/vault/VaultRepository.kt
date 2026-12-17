@@ -4,10 +4,13 @@ import com.librecrate.app.data.model.Collection
 import com.librecrate.app.util.ErrorLogger
 import com.librecrate.app.data.model.Document
 import com.librecrate.app.data.model.Tag
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.vault_native.*
 import java.io.File
@@ -17,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 class VaultRepository(private val context: Context) {
     private var handle: DbHandle? = null
     private val version = AtomicLong(0)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _documents = MutableStateFlow<List<Document>>(emptyList())
     val documents: Flow<List<Document>> = _documents.asStateFlow()
     private val _collections = MutableStateFlow<List<Collection>>(emptyList())
@@ -34,7 +38,11 @@ class VaultRepository(private val context: Context) {
             handle = DbHandle.createEncrypted(dbPath, masterKey)
             refreshAll()
             // Best-effort: build per-location search segments for legacy indexed docs.
-            backfillSearchSegments()
+            // Run in background so vault open / ebook loading is not blocked.
+            scope.launch {
+                runCatching { backfillSearchSegments() }
+                    .onFailure { ErrorLogger.logWarning(context, TAG, "Background search backfill failed", it) }
+            }
             true
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "Failed to open DB", e)
