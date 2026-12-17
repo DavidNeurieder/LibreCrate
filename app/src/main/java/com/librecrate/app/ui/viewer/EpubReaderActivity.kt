@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -84,6 +88,7 @@ import com.librecrate.app.data.ReaderPreferences
 import com.librecrate.app.data.ReaderPreferencesStore
 import com.librecrate.app.data.SessionStore
 import com.librecrate.app.data.model.Document
+import uniffi.vault_native.DocumentSearchHit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -290,11 +295,41 @@ private fun EpubReaderScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchHits by remember { mutableStateOf<List<DocumentSearchHit>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var currentHitIndex by remember { mutableStateOf(0) }
     var isFavorite by remember { mutableStateOf(document?.isFavorite ?: false) }
     val activity = LocalContext.current as? FragmentActivity
     val scope = rememberCoroutineScope()
     fun navigateForward() { (activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment)?.goForward(true) }
     fun navigateBackward() { (activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment)?.goBackward(true) }
+
+    fun navigateToHit(hit: DocumentSearchHit) {
+        if (publication == null) return
+        // Segment section numbers are 1-based; readingOrder indices are 0-based.
+        val section = ((hit.pageNumber ?: 1) - 1).coerceAtLeast(0)
+        if (section >= publication.readingOrder.size) return
+        val frag = activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment ?: return
+        frag.go(publication.readingOrder[section], true)
+    }
+    LaunchedEffect(searchQuery, document?.id) {
+        val docId = document?.id
+        if (docId == null || searchQuery.length < 2) {
+            searchHits = emptyList()
+            currentHitIndex = 0
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        val hits = withContext(Dispatchers.IO) {
+            (activity?.application as? LibreCrateApplication)?.vaultRepository?.searchDocumentHits(docId, searchQuery) ?: emptyList()
+        }
+        searchHits = hits
+        currentHitIndex = 0
+        searching = false
+    }
     LaunchedEffect(targetSection, publication) {
         if (targetSection == null || publication == null) return@LaunchedEffect
         if (targetSection >= publication.readingOrder.size) return@LaunchedEffect
@@ -366,6 +401,79 @@ private fun EpubReaderScreen(
         val fragment = activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment
         if (fragment != null) ChapterTocSheet(publication = publication, navigatorFragment = fragment, onDismiss = { showTocSheet = false })
     }
+    if (showSearchDialog && document != null) {
+        AlertDialog(
+            onDismissRequest = { showSearchDialog = false },
+            title = { Text("Find in document") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Search text") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        when {
+                            searching -> "Searching..."
+                            searchQuery.length < 2 -> "Type at least 2 characters"
+                            searchHits.isEmpty() -> "No matches"
+                            else -> "${currentHitIndex + 1} / ${searchHits.size} matches"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        searchHits.forEachIndexed { index, hit ->
+                            val selected = index == currentHitIndex
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        currentHitIndex = index
+                                        navigateToHit(hit)
+                                        showSearchDialog = false
+                                    }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = hit.locationLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stripHighlightTags(hit.snippet),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSearchDialog = false }) { Text("Close") } },
+            dismissButton = {
+                if (searchHits.isNotEmpty()) {
+                    Row {
+                        TextButton(onClick = {
+                            val prev = (currentHitIndex - 1 + searchHits.size) % searchHits.size
+                            currentHitIndex = prev
+                            navigateToHit(searchHits[prev])
+                        }) { Text("Prev") }
+                        TextButton(onClick = {
+                            val next = (currentHitIndex + 1) % searchHits.size
+                            currentHitIndex = next
+                            navigateToHit(searchHits[next])
+                        }) { Text("Next") }
+                    }
+                }
+            },
+        )
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -373,6 +481,7 @@ private fun EpubReaderScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     if (document != null) {
+                        IconButton(onClick = { showSearchDialog = true }) { Icon(Icons.Filled.Search, "Find in document") }
                         IconButton(onClick = { showTocSheet = true }) { Icon(Icons.Filled.List, "Table of Contents") }
                         var showMore by remember { mutableStateOf(false) }
                         IconButton(onClick = { showMore = true }) { Icon(Icons.Default.MoreVert, "More options") }
@@ -460,6 +569,10 @@ private fun TocItem(link: Link, depth: Int, isActive: Boolean, onClick: () -> Un
         Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal, color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
 }
+internal fun stripHighlightTags(text: String): String {
+    return text.replace("<b>", "").replace("</b>", "")
+}
+
 internal fun flattenToc(links: List<Link>, depth: Int = 0): List<Pair<Link, Int>> {
     val result = mutableListOf<Pair<Link, Int>>()
     for (link in links) { result.add(link to depth); if (link.children.isNotEmpty()) result.addAll(flattenToc(link.children, depth + 1)) }

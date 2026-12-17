@@ -21,6 +21,14 @@ import java.util.zip.ZipOutputStream
 class EpubReaderTest {
 
     @Test
+    fun `stripHighlightTags removes fts bold tags`() {
+        assertEquals(
+            "...quick fox jumps...",
+            stripHighlightTags("...quick <b>fox</b> jumps..."),
+        )
+    }
+
+    @Test
     fun `activity finishes when no file path extra`() {
         val intent = Intent(RuntimeEnvironment.getApplication(), EpubReaderActivity::class.java)
         val activity = Robolectric.buildActivity(EpubReaderActivity::class.java, intent)
