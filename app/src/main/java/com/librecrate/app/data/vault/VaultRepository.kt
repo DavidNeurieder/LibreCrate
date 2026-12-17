@@ -114,6 +114,24 @@ class VaultRepository(private val context: Context) {
         if (result) refreshAll()
         result
     }
+
+    suspend fun listNoteBacklinks(noteId: String): List<NoteLinkRow> = withContext(Dispatchers.IO) {
+        try { handle?.listNoteBacklinks(noteId) ?: emptyList() } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "listNoteBacklinks failed", e); emptyList()
+        }
+    }
+
+    suspend fun listNoteOutgoingLinks(noteId: String): List<NoteLinkRow> = withContext(Dispatchers.IO) {
+        try { handle?.listNoteOutgoingLinks(noteId) ?: emptyList() } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "listNoteOutgoingLinks failed", e); emptyList()
+        }
+    }
+
+    suspend fun listNoteTasks(noteId: String): List<NoteTaskRow> = withContext(Dispatchers.IO) {
+        try { handle?.listNoteTasks(noteId) ?: emptyList() } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "listNoteTasks failed", e); emptyList()
+        }
+    }
     suspend fun documentCount(): Int = withContext(Dispatchers.IO) {
         listDocuments().size
     }

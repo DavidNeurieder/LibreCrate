@@ -199,6 +199,9 @@ fun NoteEditor(
     }
 
     var mode by remember(document.id) { mutableStateOf(EditorMode.Split) }
+    var showLinks by remember(document.id) { mutableStateOf(false) }
+    var linksText by remember(document.id) { mutableStateOf("") }
+    var tasksText by remember(document.id) { mutableStateOf("") }
     val (wordCount, charCount) = remember(editor.text) { counts(editor.text) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -232,8 +235,37 @@ fun NoteEditor(
             ModeButton("Edit", mode == EditorMode.Edit) { mode = EditorMode.Edit }
             ModeButton("Split", mode == EditorMode.Split) { mode = EditorMode.Split }
             ModeButton("Preview", mode == EditorMode.Preview) { mode = EditorMode.Preview }
+            Spacer(Modifier.weight(1f))
+            ModeButton("Links", showLinks) {
+                showLinks = !showLinks
+                if (showLinks) {
+                    scope.launch {
+                        val out = vault.listNoteOutgoingLinks(document.id)
+                        val back = vault.listNoteBacklinks(document.id)
+                        val tasks = vault.listNoteTasks(document.id)
+                        linksText = buildString {
+                            appendLine("Outgoing:")
+                            if (out.isEmpty()) appendLine("- (none)") else out.forEach { appendLine("- [[${it.targetTitle}]]${if (it.targetNoteId == null) " (unresolved)" else ""}") }
+                            appendLine()
+                            appendLine("Backlinks:")
+                            if (back.isEmpty()) appendLine("- (none)") else back.forEach { appendLine("- ${it.sourceNoteId}") }
+                        }.trim()
+                        tasksText = if (tasks.isEmpty()) "No tasks" else tasks.joinToString("\n") { t -> (if (t.isCompleted) "- [x] " else "- [ ] ") + t.text }
+                    }
+                }
+            }
         }
         HorizontalDivider()
+        if (showLinks) {
+            Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                Text("Links", style = MaterialTheme.typography.labelLarge)
+                Text(linksText.ifBlank { "Loading..." }, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.size(8.dp))
+                Text("Tasks", style = MaterialTheme.typography.labelLarge)
+                Text(tasksText.ifBlank { "Loading..." }, style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider()
+        }
         if (mode != EditorMode.Preview) {
             OutlinedTextField(
                 value = editor,
