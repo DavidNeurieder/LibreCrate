@@ -150,9 +150,10 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
 ///   3 — metadata FTS index; segment text backfilled from legacy full text
 ///   4 — add `is_archived` to documents
 ///   5 — add note_links table for wiki links/backlinks
+///   6 — add note_tasks table for markdown checkbox tasks
 ///
 /// The version written by [`create_all_tables`].
-pub const CURRENT_SCHEMA_VERSION: i64 = 5;
+pub const CURRENT_SCHEMA_VERSION: i64 = 6;
 
 /// Migrate the schema from an older version up to [`CURRENT_SCHEMA_VERSION`].
 ///
