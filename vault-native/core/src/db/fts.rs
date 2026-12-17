@@ -759,6 +759,39 @@ mod tests {
     }
 
     #[test]
+    fn test_search_document_hits_epub_sections() {
+        // Reproduce the exact text_content format produced by EpubParser.readSpineContent:
+        // each spine item is appended on its own line, followed immediately by a
+        // [SECTION=N] marker (no newline after the marker).
+        let conn = setup_db();
+        insert_doc(&conn, "epub1", "An EPUB Book", "");
+        conn.execute(
+            "UPDATE documents SET mime_type = 'application/epub+zip' WHERE id = 'epub1'",
+            [],
+        )
+        .unwrap();
+        let text = "The first chapter introduces Alice.\n\
+                    [SECTION=1]The second chapter mentions a zebra.\n\
+                    [SECTION=2]The third chapter has another zebra.\n\
+                    [SECTION=3]";
+        let count = backfill_segments_from_text_content(
+            &conn,
+            "epub1",
+            "application/epub+zip",
+            text,
+        )
+        .unwrap();
+        assert_eq!(count, 3, "expected one segment per spine item");
+
+        let hits = search_document_hits(&conn, "epub1", "zebra", 20).unwrap();
+        assert_eq!(hits.len(), 2, "both sections containing 'zebra' should match");
+        assert_eq!(hits[0].location_kind, "section");
+        assert_eq!(hits[0].page_number, Some(2));
+        assert_eq!(hits[1].page_number, Some(3));
+        assert!(hits[0].snippet.contains("<b>zebra</b>"));
+    }
+
+    #[test]
     fn test_truncate_around_match_with_multibyte_chars() {
         let prefix = "a".repeat(80);
         let text = format!(

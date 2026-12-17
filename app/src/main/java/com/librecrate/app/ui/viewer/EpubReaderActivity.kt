@@ -80,7 +80,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import androidx.lifecycle.lifecycleScope
-import androidx.fragment.app.commit
+
 import com.librecrate.app.LibreCrateApplication
 import com.librecrate.app.data.AppPreferencesStore
 import com.librecrate.app.data.FontFamilyName
@@ -314,21 +314,25 @@ private fun EpubReaderScreen(
         val frag = activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment ?: return
         frag.go(publication.readingOrder[section], true)
     }
-    LaunchedEffect(searchQuery, document?.id) {
+    fun runSearch(query: String) {
+        searchQuery = query
         val docId = document?.id
-        if (docId == null || searchQuery.length < 2) {
+        if (docId == null || query.length < 2) {
             searchHits = emptyList()
             currentHitIndex = 0
             searching = false
-            return@LaunchedEffect
+            return
         }
         searching = true
-        val hits = withContext(Dispatchers.IO) {
-            (activity?.application as? LibreCrateApplication)?.vaultRepository?.searchDocumentHits(docId, searchQuery) ?: emptyList()
+        scope.launch(Dispatchers.IO) {
+            val repo = (activity?.application as? LibreCrateApplication)?.vaultRepository
+            val hits = repo?.searchDocumentHits(docId, query) ?: emptyList()
+            withContext(Dispatchers.Main) {
+                searchHits = hits
+                currentHitIndex = 0
+                searching = false
+            }
         }
-        searchHits = hits
-        currentHitIndex = 0
-        searching = false
     }
     LaunchedEffect(targetSection, publication) {
         if (targetSection == null || publication == null) return@LaunchedEffect
@@ -409,7 +413,7 @@ private fun EpubReaderScreen(
                 Column {
                     OutlinedTextField(
                         value = searchQuery,
-                        onValueChange = { searchQuery = it },
+                        onValueChange = { runSearch(it) },
                         label = { Text("Search text") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -509,7 +513,11 @@ private fun EpubReaderScreen(
                             addView(FragmentContainerView(ctx).apply { id = containerId; setPadding(0, marginPx, 0, marginPx) }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             post {
                                 val fm = (ctx as FragmentActivity).supportFragmentManager
-                                if (fm.findFragmentById(containerId) == null) fm.commit { add(containerId, EpubNavigatorFragment::class.java, null) }
+                                if (fm.findFragmentById(containerId) == null) {
+                                    fm.beginTransaction()
+                                        .add(containerId, EpubNavigatorFragment::class.java, null)
+                                        .commitAllowingStateLoss()
+                                }
                                 fm.executePendingTransactions()
                                 (fm.findFragmentById(containerId) as? EpubNavigatorFragment)?.addInputListener(object : InputListener {
                                     override fun onTap(event: TapEvent): Boolean {

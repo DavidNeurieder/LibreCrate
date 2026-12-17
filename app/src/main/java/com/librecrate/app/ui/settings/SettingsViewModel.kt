@@ -112,12 +112,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun rebuildSearchIndex() {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
+                val reindexed = app.vaultRepository.reindexEpubTextContent()
                 val backfilled = app.vaultRepository.backfillSearchSegments()
                 val rebuilt = app.vaultRepository.rebuildFtsIndex()
-                backfilled to rebuilt
+                Triple(reindexed, backfilled, rebuilt)
             }
-            _message.value = if (result.second) {
-                "Search index rebuilt (${result.first} document(s) indexed)"
+            _message.value = if (result.third) {
+                "Search index rebuilt (${result.first} ebook(s) re-extracted, ${result.second} document(s) indexed)"
             } else {
                 "Search index rebuild failed"
             }

@@ -1,6 +1,7 @@
 package com.librecrate.app.reader.epub
 
 import java.io.File
+import java.net.URLDecoder
 import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -39,7 +40,13 @@ object EpubParser {
         try {
             return buildString {
                 for ((index, item) in spineItems.withIndex()) {
-                    val href = if (opfDir.isNotEmpty() && !item.startsWith("/")) "$opfDir$item" else item
+                    // OPF hrefs may be percent-encoded and may carry a fragment
+                    // (e.g. "Text/Chapter%201.xhtml#section2"). Zip entry names
+                    // are plain paths, so normalise before lookup.
+                    val cleanItem = item.substringBefore("#").let {
+                        try { URLDecoder.decode(it, "UTF-8") } catch (_: Exception) { it }
+                    }
+                    val href = if (opfDir.isNotEmpty() && !cleanItem.startsWith("/")) "$opfDir$cleanItem" else cleanItem
                     val entry = zip.getEntry(href) ?: continue
                     val htmlData = zip.getInputStream(entry).readBytes()
                     val text = htmlData.decodeToString()

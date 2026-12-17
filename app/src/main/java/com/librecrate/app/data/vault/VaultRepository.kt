@@ -251,8 +251,47 @@ class VaultRepository(private val context: Context) {
         handle?.searchLibraryHits(query, limit) ?: emptyList()
     }
     suspend fun searchDocumentHits(documentId: String, query: String, limit: UInt = 100u): List<DocumentSearchHit> = withContext(Dispatchers.IO) {
-        handle?.searchDocumentHits(documentId, query, limit) ?: emptyList()
+        try {
+            handle?.searchDocumentHits(documentId, query, limit) ?: emptyList()
+        } catch (e: Exception) {
+            ErrorLogger.logException(context, TAG, "searchDocumentHits failed for $documentId, query=$query", e)
+            emptyList()
+        }
     }
+    suspend fun updateDocumentTextContent(id: String, textContent: String?): Boolean = withContext(Dispatchers.IO) {
+        try {
+            handle?.updateDocumentTextContent(id, textContent) ?: false
+        } catch (e: Exception) {
+            ErrorLogger.logException(context, TAG, "updateDocumentTextContent failed for $id", e); false
+        }
+    }
+
+    /**
+     * Re-extract text from stored EPUB files. Older imports may have empty
+     * text_content (e.g. encoded spine hrefs that failed to resolve), which
+     * leaves in-document search unable to find any text.
+     */
+    suspend fun reindexEpubTextContent(): Int = withContext(Dispatchers.IO) {
+        var updated = 0
+        for (doc in listDocuments()) {
+            if (doc.mimeType != "application/epub+zip") continue
+            val bytes = exportDocumentFile(doc.id) ?: continue
+            val temp = File(context.cacheDir, "reindex_${doc.id}.epub")
+            try {
+                temp.writeBytes(bytes)
+                val extracted = com.librecrate.app.reader.epub.EpubDocumentProcessor().process(temp, doc.mimeType)
+                if (!extracted.textContent.isNullOrBlank() && updateDocumentTextContent(doc.id, extracted.textContent)) {
+                    updated++
+                }
+            } catch (e: Exception) {
+                ErrorLogger.logWarning(context, TAG, "reindexEpubTextContent failed for ${doc.id}", e)
+            } finally {
+                temp.delete()
+            }
+        }
+        updated
+    }
+
     suspend fun backfillSearchSegments(): UInt = withContext(Dispatchers.IO) {
         try {
             handle?.backfillSearchSegments() ?: 0u
