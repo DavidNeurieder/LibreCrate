@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import com.librecrate.app.data.model.DocumentType
 import com.librecrate.app.ui.common.EmptyState
 
@@ -90,6 +91,7 @@ fun LibraryScreen(
     onImportUrisSelected: (List<Uri>) -> Unit = { viewModel.importDocuments(it) },
 ) {
     val documents by viewModel.documents.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val isLoading by viewModel.isLoading.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val searchResults by viewModel.searchResults.collectAsState()
@@ -237,6 +239,19 @@ fun LibraryScreen(
                         onClick = {
                             fabExpanded = false
                             onNewNoteClick()
+                        },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Daily note") },
+                        onClick = {
+                            fabExpanded = false
+                            scope.launch {
+                                val id = viewModel.createOrOpenDailyNote()
+                                onDocumentClick(id)
+                            }
                         },
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)

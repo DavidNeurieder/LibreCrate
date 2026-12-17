@@ -136,6 +136,26 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
     fun search(query: String) { searchQuery.value = query }
     fun setShowArchivedOnly(value: Boolean) { showArchivedOnly.value = value }
 
+    suspend fun createOrOpenDailyNote(): String {
+        val title = java.time.LocalDate.now().toString()
+        val existing = vault.documents.first().firstOrNull {
+            it.title == title && it.mimeType == "text/markdown" && !it.isArchived
+        }
+        if (existing != null) return existing.id
+        val id = java.util.UUID.randomUUID().toString()
+        val content = "# $title\n\n"
+        vault.importDocument(
+            id = id,
+            title = title,
+            fileData = content.toByteArray(),
+            mimeType = "text/markdown",
+            author = "",
+            description = title,
+            textContent = content,
+        )
+        return id
+    }
+
     /**
      * False while the vault is locked. Imports have to wait for it: the system
      * picker backgrounds the app, which locks the vault, so a selection made in
