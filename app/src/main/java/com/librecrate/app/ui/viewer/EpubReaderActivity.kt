@@ -481,12 +481,12 @@ private fun EpubReaderScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     if (document != null) {
-                        IconButton(onClick = { showSearchDialog = true }) { Icon(Icons.Filled.Search, "Find in document") }
                         IconButton(onClick = { showTocSheet = true }) { Icon(Icons.Filled.List, "Table of Contents") }
                         var showMore by remember { mutableStateOf(false) }
                         IconButton(onClick = { showMore = true }) { Icon(Icons.Default.MoreVert, "More options") }
                         DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
                             DropdownMenuItem(text = { Text("Info") }, onClick = { showMore = false; showInfoDialog = true }, leadingIcon = { Icon(Icons.Filled.Info, null) })
+                            DropdownMenuItem(text = { Text("Find in document") }, onClick = { showMore = false; showSearchDialog = true }, leadingIcon = { Icon(Icons.Filled.Search, null) })
                             DropdownMenuItem(text = { Text("Rename") }, onClick = { showMore = false; renameText = document.title; showRenameDialog = true }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
                             DropdownMenuItem(text = { if (isFavorite) Text("Remove favorite") else Text("Add favorite") }, onClick = { showMore = false; isFavorite = !isFavorite; onToggleFavorite() }, leadingIcon = { Icon(if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null) })
                             DropdownMenuItem(text = { Text("Delete") }, onClick = { showMore = false; showDeleteDialog = true }, leadingIcon = { Icon(Icons.Filled.Delete, null) })
