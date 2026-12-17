@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Notes
@@ -50,6 +51,7 @@ fun DocumentCard(
     onClick: () -> Unit,
     onFavoriteClick: () -> Unit,
     thumbnail: ImageBitmap? = null,
+    selected: Boolean = false,
 ) {
     Card(
         onClick = onClick,
@@ -64,6 +66,14 @@ fun DocumentCard(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
             if (thumbnail != null) {
                 Image(
                     bitmap = thumbnail,

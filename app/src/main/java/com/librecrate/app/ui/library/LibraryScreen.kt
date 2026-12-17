@@ -21,10 +21,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.Favorite
@@ -102,13 +105,22 @@ fun LibraryScreen(
     val filterType by viewModel.filterType.collectAsState()
     val favoritesOnly by viewModel.favoritesOnly.collectAsState()
     val showArchivedOnly by viewModel.showArchivedOnly.collectAsState()
+    val tags by viewModel.tags.collectAsState()
+    val tagFiltered by viewModel.tagFiltered.collectAsState()
+    val selectedTag by viewModel.selectedTag.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val thumbnails by viewModel.thumbnails.collectAsState()
+
+    // A tag filter replaces the combined document list with the documents
+    // that carry that tag.
+    val effectiveDocuments = if (selectedTag != null) tagFiltered else documents
 
     val snackbarHostState = remember { SnackbarHostState() }
 
     var fabExpanded by remember { mutableStateOf(false) }
     var isSearchActive by remember { mutableStateOf(false) }
+    var selectMode by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableSetOf<String>() }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -210,6 +222,61 @@ fun LibraryScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (selectMode) {
+                val selectedDocs = effectiveDocuments.filter { it.id in selectedIds }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${selectedDocs.size} selected",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (selectedDocs.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                selectedDocs.forEach { viewModel.toggleArchive(it) }
+                                selectedIds.clear()
+                                selectMode = false
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Archive,
+                                contentDescription = "Archive selected",
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                selectedDocs.forEach { viewModel.deleteDocument(it) }
+                                selectedIds.clear()
+                                selectMode = false
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = "Delete selected",
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            selectMode = false
+                            selectedIds.clear()
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Done selecting",
+                        )
+                    }
+                }
+            }
+        },
         floatingActionButton = {
             Box {
                 LargeFloatingActionButton(
@@ -393,6 +460,38 @@ fun LibraryScreen(
                     onClick = { viewModel.setShowArchivedOnly(!showArchivedOnly) },
                     label = { Text("Archived") },
                 )
+                FilterChip(
+                    selected = selectMode,
+                    onClick = {
+                        selectMode = !selectMode
+                        selectedIds.clear()
+                    },
+                    label = { Text("Select") },
+                )
+            }
+
+            if (tags.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = selectedTag == null,
+                        onClick = { viewModel.setTagFilter(null) },
+                        label = { Text("All") },
+                    )
+                    tags.forEach { tag ->
+                        FilterChip(
+                            selected = selectedTag == tag.id,
+                            onClick = {
+                                viewModel.setTagFilter(if (selectedTag == tag.id) null else tag.id)
+                            },
+                            label = { Text(tag.name) },
+                        )
+                    }
+                }
             }
 
             if (isLoading) {
@@ -431,7 +530,7 @@ fun LibraryScreen(
                         }
                     }
                 }
-            } else if (documents.isEmpty()) {
+            } else if (effectiveDocuments.isEmpty()) {
                 EmptyState(
                     icon = if (searchQuery.isNotBlank() || filterType != null || favoritesOnly || showArchivedOnly)
                         Icons.Filled.Search else Icons.Outlined.Bookmarks,
@@ -452,12 +551,23 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(documents, key = { it.id }) { document ->
+                    items(effectiveDocuments, key = { it.id }) { document ->
                         DocumentCard(
                             document = document,
-                            onClick = { onDocumentClick(document.id) },
+                            onClick = {
+                                if (selectMode) {
+                                    if (document.id in selectedIds) {
+                                        selectedIds.remove(document.id)
+                                    } else {
+                                        selectedIds.add(document.id)
+                                    }
+                                } else {
+                                    onDocumentClick(document.id)
+                                }
+                            },
                             onFavoriteClick = { viewModel.toggleFavorite(document) },
                             thumbnail = thumbnails[document.id],
+                            selected = selectMode && document.id in selectedIds,
                         )
                     }
                 }

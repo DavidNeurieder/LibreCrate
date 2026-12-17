@@ -12,6 +12,7 @@ import com.librecrate.app.data.import.DocumentImporter
 import com.librecrate.app.data.model.Document
 import com.librecrate.app.util.ErrorLogger
 import com.librecrate.app.data.model.DocumentType
+import com.librecrate.app.data.model.Tag
 import com.librecrate.app.data.model.SearchResultItem
 import com.librecrate.app.data.model.SearchResultMatch
 import com.librecrate.app.ui.common.ThumbnailCache
@@ -51,6 +52,13 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
     val filterType = MutableStateFlow<DocumentType?>(null)
     val favoritesOnly = MutableStateFlow(false)
     val showArchivedOnly = MutableStateFlow(false)
+    val selectedTag = MutableStateFlow<String?>(null)
+
+    private val _tags = MutableStateFlow<List<Tag>>(emptyList())
+    val tags: StateFlow<List<Tag>> = _tags.asStateFlow()
+
+    private val _tagFiltered = MutableStateFlow<List<Document>>(emptyList())
+    val tagFiltered: StateFlow<List<Document>> = _tagFiltered.asStateFlow()
 
     val documents: StateFlow<List<Document>> = combine(
         combine(vault.documents, searchQuery, selectedSort) { docs, query, sort -> Triple(docs, query, sort) },
@@ -116,7 +124,17 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        viewModelScope.launch { vault.documents.collect { _isLoading.value = false } }
+        viewModelScope.launch {
+            vault.documents.collect { _isLoading.value = false }
+        }
+        viewModelScope.launch {
+            vault.tags.collect { _tags.value = it }
+        }
+        viewModelScope.launch {
+            selectedTag.collect { tag ->
+                _tagFiltered.value = if (tag != null) vault.getDocumentsForTag(tag) else emptyList()
+            }
+        }
     }
 
     fun toggleFavorite(document: Document) {
@@ -135,6 +153,7 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
     fun setFilter(type: DocumentType?) { filterType.value = type }
     fun search(query: String) { searchQuery.value = query }
     fun setShowArchivedOnly(value: Boolean) { showArchivedOnly.value = value }
+    fun setTagFilter(tag: String?) { selectedTag.value = tag }
 
     suspend fun createOrOpenDailyNote(): String {
         val title = java.time.LocalDate.now().toString()
