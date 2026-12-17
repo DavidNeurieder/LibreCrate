@@ -1,4 +1,5 @@
 package com.librecrate.app.ui.viewer
+import android.content.Intent
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -268,6 +269,14 @@ fun NoteEditor(
         }
     }
 
+    fun shareNote() {
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, editor.text)
+        }
+        context.startActivity(Intent.createChooser(share, "Share note"))
+    }
+
     fun createNoteFromLink(title: String) {
         scope.launch {
             val existing = withContext(Dispatchers.IO) {
@@ -329,6 +338,7 @@ fun NoteEditor(
             ModeButton("Redo", redoStack.isNotEmpty()) { redo() }
             Spacer(Modifier.weight(1f))
             ModeButton("Find", showFindReplace) { showFindReplace = !showFindReplace }
+            ModeButton("Share", false) { shareNote() }
             ModeButton("Links", showLinks) {
                 showLinks = !showLinks
                 if (showLinks) {
