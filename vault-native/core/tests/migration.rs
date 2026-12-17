@@ -90,8 +90,8 @@ fn migrate_v0_to_current_preserves_documents() {
     assert_eq!(after.schema_version, CURRENT_SCHEMA_VERSION);
 }
 
-/// A freshly created DB has all columns but `user_version = 0`; migrating just
-/// stamps the version without a duplicate-column error.
+/// A freshly created DB is migrated to the current version and migration is
+/// harmless to repeat.
 #[test]
 fn migrate_on_fresh_db_sets_version_and_harmless_to_repeat() {
     let mk = (0..32).collect::<Vec<u8>>();
@@ -99,11 +99,9 @@ fn migrate_on_fresh_db_sets_version_and_harmless_to_repeat() {
     let path = tmp.path().join("fresh.db");
     let conn = create_encrypted_db(path.to_str().unwrap(), &mk).unwrap();
 
-    assert_eq!(get_schema_version(&conn).unwrap(), 0);
-    assert!(has_column(&conn, "documents", "content_hash"));
-
-    migrate_schema(&conn).unwrap();
     assert_eq!(get_schema_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+    assert!(has_column(&conn, "documents", "content_hash"));
+    assert!(!has_column(&conn, "documents", "text_content"));
 
     migrate_schema(&conn).unwrap();
     assert_eq!(get_schema_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);

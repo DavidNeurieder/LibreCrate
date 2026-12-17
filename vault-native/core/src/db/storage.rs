@@ -655,6 +655,12 @@ pub fn import_document(
 
     queries::add_document_full(conn, &doc, text_content)?;
 
+    if let Some(text) = text_content {
+        if !text.trim().is_empty() {
+            let _ = crate::db::fts::backfill_segments_from_text_content(conn, id, mime_type, text);
+        }
+    }
+
     save_file(base_dir, id, &stored_data)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
 

@@ -274,10 +274,10 @@ fn failed_merge_rolls_back_and_cleans_scratch_files() {
     create_vault(b.path(), "b-pass");
     let backup = export_vault_dir(b.path(), "b-pass").unwrap();
 
-    // Force the merge to fail once it starts inserting: without the FTS table
-    // the insert trigger errors, so the transaction must roll back.
+    // Force the merge to fail once it starts inserting: without the metadata
+    // FTS table the insert trigger errors, so the transaction must roll back.
     let (conn_a, _) = open_vault(a.path(), "a-pass");
-    conn_a.execute_batch("DROP TABLE documents_fts").unwrap();
+    conn_a.execute_batch("DROP TABLE documents_meta_fts").unwrap();
     assert!(
         merge_backup_to_vault(a.path(), &conn_a, Some(&mk), &backup, "b-pass").is_err(),
         "merge must surface the mid-merge failure"

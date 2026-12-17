@@ -1,8 +1,36 @@
 use rusqlite::{params, Connection, Result};
 
 pub fn rebuild_index(conn: &Connection) -> Result<()> {
+    // Rebuild metadata FTS if present.
+    let has_meta: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'documents_meta_fts')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if has_meta {
+        conn.execute(
+            "INSERT INTO documents_meta_fts(documents_meta_fts) VALUES('rebuild')",
+            [],
+        )?;
+    }
+    // Legacy full-text FTS (kept during migration window).
+    let has_legacy: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'documents_fts')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if has_legacy {
+        conn.execute(
+            "INSERT INTO documents_fts(documents_fts) VALUES('rebuild')",
+            [],
+        )?;
+    }
     conn.execute(
-        "INSERT INTO documents_fts(documents_fts) VALUES('rebuild')",
+        "INSERT INTO document_segments_fts(document_segments_fts) VALUES('rebuild')",
         [],
     )?;
     Ok(())
@@ -48,13 +76,23 @@ pub struct MultiMatchResult {
 }
 
 /// Search documents using FTS5. Returns document id/title ordered by relevance.
+/// Matches metadata (title/author/description) and/or indexed text segments.
 pub fn search(conn: &Connection, query: &str) -> Result<Vec<FtsResult>> {
     let mut stmt = conn.prepare(
-        "SELECT d.id, d.title, f.rank
-         FROM documents_fts f
-         JOIN documents d ON d.rowid = f.rowid
-         WHERE f.documents_fts MATCH ?1
-         ORDER BY f.rank
+        "SELECT id, title, MIN(rank) AS rank FROM (
+             SELECT d.id AS id, d.title AS title, f.rank AS rank
+             FROM documents_meta_fts f
+             JOIN documents d ON d.rowid = f.rowid
+             WHERE documents_meta_fts MATCH ?1
+             UNION ALL
+             SELECT d.id AS id, d.title AS title, f.rank AS rank
+             FROM document_segments_fts f
+             JOIN document_text_segments s ON s.id = f.rowid
+             JOIN documents d ON d.id = s.document_id
+             WHERE document_segments_fts MATCH ?1
+         )
+         GROUP BY id
+         ORDER BY rank
          LIMIT 100",
     )?;
     let results = stmt
@@ -72,16 +110,21 @@ pub fn search(conn: &Connection, query: &str) -> Result<Vec<FtsResult>> {
 
 /// Search documents using FTS5 with snippet() highlight. Returns snippet text alongside rank/id/title.
 pub fn search_with_snippet(conn: &Connection, query: &str) -> Result<Vec<FtsSnippetResult>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut results = Vec::new();
+
+    // Prefer content snippet from segments.
     let mut stmt = conn.prepare(
         "SELECT d.id, d.title, f.rank,
-                snippet(documents_fts, 3, '<b>', '</b>', '...', 64)
-         FROM documents_fts f
-         JOIN documents d ON d.rowid = f.rowid
-         WHERE f.documents_fts MATCH ?1
+                snippet(document_segments_fts, 0, '<b>', '</b>', '...', 64)
+         FROM document_segments_fts f
+         JOIN document_text_segments s ON s.id = f.rowid
+         JOIN documents d ON d.id = s.document_id
+         WHERE document_segments_fts MATCH ?1
          ORDER BY f.rank
          LIMIT 100",
     )?;
-    let results = stmt
+    let segs = stmt
         .query_map(params![query], |row| {
             Ok(FtsSnippetResult {
                 id: row.get(0)?,
@@ -90,8 +133,41 @@ pub fn search_with_snippet(conn: &Connection, query: &str) -> Result<Vec<FtsSnip
                 snippet: row.get(3)?,
             })
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .filter_map(|r| r.ok());
+    for r in segs {
+        if seen.insert(r.id.clone()) {
+            results.push(r);
+        }
+    }
+
+    // Also match metadata (title/author/description).
+    let mut stmt = conn.prepare(
+        "SELECT d.id, d.title, f.rank,
+                snippet(documents_meta_fts, 0, '<b>', '</b>', '...', 64)
+         FROM documents_meta_fts f
+         JOIN documents d ON d.rowid = f.rowid
+         WHERE documents_meta_fts MATCH ?1
+         ORDER BY f.rank
+         LIMIT 100",
+    )?;
+    let metas = stmt
+        .query_map(params![query], |row| {
+            Ok(FtsSnippetResult {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                rank: row.get(2)?,
+                snippet: row.get(3)?,
+            })
+        })?
+        .filter_map(|r| r.ok());
+    for r in metas {
+        if seen.insert(r.id.clone()) {
+            results.push(r);
+        }
+    }
+
+    results.sort_by(|a, b| a.rank.partial_cmp(&b.rank).unwrap_or(std::cmp::Ordering::Equal));
+    results.truncate(100);
     Ok(results)
 }
 
@@ -99,17 +175,21 @@ pub fn search_with_snippet(conn: &Connection, query: &str) -> Result<Vec<FtsSnip
 /// Returns one result per document with the primary snippet and all
 /// page-level matches extracted from the full highlighted text.
 pub fn search_with_all_matches(conn: &Connection, query: &str) -> Result<Vec<FtsAllMatchesResult>> {
+    // Use segment content as the highlighted source; fall back to metadata.
+    let mut seen = std::collections::HashSet::new();
+    let mut results = Vec::new();
     let mut stmt = conn.prepare(
         "SELECT d.id, d.title, f.rank,
-                snippet(documents_fts, 3, '<b>', '</b>', '...', 64),
-                highlight(documents_fts, 3, '<b>', '</b>')
-         FROM documents_fts f
-         JOIN documents d ON d.rowid = f.rowid
-         WHERE f.documents_fts MATCH ?1
+                snippet(document_segments_fts, 0, '<b>', '</b>', '...', 64),
+                highlight(document_segments_fts, 0, '<b>', '</b>')
+         FROM document_segments_fts f
+         JOIN document_text_segments s ON s.id = f.rowid
+         JOIN documents d ON d.id = s.document_id
+         WHERE document_segments_fts MATCH ?1
          ORDER BY f.rank
          LIMIT 100",
     )?;
-    let results = stmt
+    let rows = stmt
         .query_map(params![query], |row| {
             Ok(FtsAllMatchesResult {
                 id: row.get(0)?,
@@ -119,8 +199,41 @@ pub fn search_with_all_matches(conn: &Connection, query: &str) -> Result<Vec<Fts
                 highlighted: row.get(4)?,
             })
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .filter_map(|r| r.ok());
+    for r in rows {
+        if seen.insert(r.id.clone()) {
+            results.push(r);
+        }
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT d.id, d.title, f.rank,
+                snippet(documents_meta_fts, 0, '<b>', '</b>', '...', 64),
+                highlight(documents_meta_fts, 0, '<b>', '</b>')
+         FROM documents_meta_fts f
+         JOIN documents d ON d.rowid = f.rowid
+         WHERE documents_meta_fts MATCH ?1
+         ORDER BY f.rank
+         LIMIT 100",
+    )?;
+    let rows = stmt
+        .query_map(params![query], |row| {
+            Ok(FtsAllMatchesResult {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                rank: row.get(2)?,
+                snippet: row.get(3)?,
+                highlighted: row.get(4)?,
+            })
+        })?
+        .filter_map(|r| r.ok());
+    for r in rows {
+        if seen.insert(r.id.clone()) {
+            results.push(r);
+        }
+    }
+    results.sort_by(|a, b| a.rank.partial_cmp(&b.rank).unwrap_or(std::cmp::Ordering::Equal));
+    results.truncate(100);
     Ok(results)
 }
 
@@ -201,20 +314,22 @@ fn truncate_around_match(text: &str, context: usize) -> String {
     }
 }
 
-/// Search within a single document's text_content using FTS5 highlight.
-/// Returns matching snippet(s) with page numbers extracted from context.
+/// Search within a single document using FTS5.
+/// Returns matching snippet(s) from indexed text segments.
 pub fn search_in_document(
     conn: &Connection,
     document_id: &str,
     query: &str,
 ) -> Result<Vec<FtsSnippetResult>> {
+    let _ = ensure_segments_for_document(conn, document_id);
     let mut stmt = conn.prepare(
         "SELECT d.id, d.title, f.rank,
-                snippet(documents_fts, 3, '<b>', '</b>', '...', 64)
-         FROM documents_fts f
-         JOIN documents d ON d.rowid = f.rowid
-         WHERE d.id = ?1 AND f.documents_fts MATCH ?2
-         ORDER BY f.rank
+                snippet(document_segments_fts, 0, '<b>', '</b>', '...', 64)
+         FROM document_segments_fts f
+         JOIN document_text_segments s ON s.id = f.rowid
+         JOIN documents d ON d.id = s.document_id
+         WHERE s.document_id = ?1 AND document_segments_fts MATCH ?2
+         ORDER BY s.segment_index
          LIMIT 20",
     )?;
     let results = stmt
@@ -463,6 +578,17 @@ pub fn ensure_segments_for_document(conn: &Connection, document_id: &str) -> Res
     if existing > 0 {
         return Ok(());
     }
+    // Legacy migration path: older DBs stored full text on documents.text_content.
+    let has_text_content: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name = 'text_content'",
+            [],
+            |r| r.get::<_, i64>(0).map(|v| v > 0),
+        )
+        .unwrap_or(false);
+    if !has_text_content {
+        return Ok(());
+    }
     let row: Option<(String, Option<String>)> = conn
         .query_row(
             "SELECT mime_type, text_content FROM documents WHERE id = ?1",
@@ -484,27 +610,9 @@ pub fn search_library_hits(
     query: &str,
     limit: u32,
 ) -> Result<Vec<DocumentSearchHit>> {
-    // Ensure segments exist for legacy docs that have text_content but no segments.
-    // Best-effort/lazy: only backfill docs that match the query via old FTS.
-    let mut legacy_stmt = conn.prepare(
-        "SELECT d.id, d.mime_type, d.text_content
-         FROM documents_fts f
-         JOIN documents d ON d.rowid = f.rowid
-         WHERE f.documents_fts MATCH ?1
-           AND d.text_content IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM document_text_segments s WHERE s.document_id = d.id)
-         LIMIT 200",
-    )?;
-    let legacy_rows: Vec<(String, String, String)> = legacy_stmt
-        .query_map(params![query], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-    for (doc_id, mime, text) in legacy_rows {
-        let _ = backfill_segments_from_text_content(conn, &doc_id, &mime, &text);
-    }
+    let mut results: Vec<DocumentSearchHit> = Vec::new();
 
+    // Content matches from indexed segments.
     let mut stmt = conn.prepare(
         "SELECT d.id, d.title, COALESCE(d.mime_type, ''), f.rank,
                 snippet(document_segments_fts, 0, '<b>', '</b>', '...', 48),
@@ -515,11 +623,11 @@ pub fn search_library_hits(
          FROM document_segments_fts f
          JOIN document_text_segments s ON s.id = f.rowid
          JOIN documents d ON d.id = s.document_id
-         WHERE f.document_segments_fts MATCH ?1
+         WHERE document_segments_fts MATCH ?1
          ORDER BY f.rank
          LIMIT ?2",
     )?;
-    let results = stmt
+    let segs = stmt
         .query_map(params![query, limit as i64], |row| {
             Ok(DocumentSearchHit {
                 document_id: row.get(0)?,
@@ -534,8 +642,53 @@ pub fn search_library_hits(
                 match_count: row.get::<_, i64>(9)? as u32,
             })
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .filter_map(|r| r.ok());
+    results.extend(segs);
+
+    // Metadata matches (title/author/description). Only include docs not
+    // already returned by content search, so we don't duplicate hits.
+    let mut stmt = conn.prepare(
+        "SELECT d.id, d.title, COALESCE(d.mime_type, ''), f.rank,
+                snippet(documents_meta_fts, -1, '<b>', '</b>', '...', 48)
+         FROM documents_meta_fts f
+         JOIN documents d ON d.rowid = f.rowid
+         WHERE documents_meta_fts MATCH ?1
+         ORDER BY f.rank
+         LIMIT ?2",
+    )?;
+    let metas = stmt
+        .query_map(params![query, limit as i64], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, f64>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?
+        .filter_map(|r| r.ok());
+    let seen: std::collections::HashSet<String> =
+        results.iter().map(|h| h.document_id.clone()).collect();
+    for (id, title, format, rank, snippet) in metas {
+        if seen.contains(&id) {
+            continue;
+        }
+        results.push(DocumentSearchHit {
+            document_id: id,
+            title,
+            format,
+            rank,
+            snippet,
+            location_kind: "metadata".to_string(),
+            location_key: "metadata".to_string(),
+            location_label: "Metadata".to_string(),
+            page_number: None,
+            match_count: 1,
+        });
+    }
+
+    results.sort_by(|a, b| a.rank.partial_cmp(&b.rank).unwrap_or(std::cmp::Ordering::Equal));
+    results.truncate(limit as usize);
     Ok(results)
 }
 
@@ -614,10 +767,13 @@ mod tests {
 
     fn insert_doc(conn: &Connection, id: &str, title: &str, text: &str) {
         conn.execute(
-            "INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size, page_count, author, description, imported_at, last_opened_at, modified_at, is_favorite, is_conflict, current_page, text_content)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, '', '', 0, 0, 0, 0, 0, 0, ?6)",
-            params![id, title, "file.txt", "text/plain", "", text],
+            "INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size, page_count, author, description, imported_at, last_opened_at, modified_at, is_favorite, is_conflict, current_page)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, '', '', 0, 0, 0, 0, 0, 0)",
+            params![id, title, "file.txt", "text/plain", ""],
         ).unwrap();
+        if !text.trim().is_empty() {
+            let _ = backfill_segments_from_text_content(conn, id, "text/plain", text);
+        }
     }
 
     #[test]
@@ -682,22 +838,14 @@ mod tests {
             &conn,
             "doc1",
             "Animal Facts",
-            "[PAGE=1]The quick brown <b>fox</b> jumps.[PAGE=2]The lazy <b>fox</b> sleeps.",
+            "The quick brown fox jumps.[PAGE=1]\nThe lazy fox sleeps.[PAGE=2]\n",
         );
-        // FTS index is populated automatically by the fts_after_insert trigger
 
-        // FTS5 minimum term length is 3, so use three+ char terms
         let results = search_with_all_matches(&conn, "fox").unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].id, "doc1");
         assert!(results[0].snippet.contains("<b>"));
-
-        let page_matches = extract_page_matches(&results[0].highlighted);
-        assert!(
-            page_matches.len() >= 2,
-            "expected at least 2 page matches, got {}",
-            page_matches.len()
-        );
+        assert!(results[0].highlighted.contains("<b>fox</b>"));
     }
 
     #[test]

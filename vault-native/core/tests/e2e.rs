@@ -85,13 +85,14 @@ fn test_fts_search_e2e() {
         ("d3", "Red fox", "A red fox runs through the forest"),
     ] {
         conn.execute(
-            "INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size, page_count, author, description, imported_at, last_opened_at, modified_at, is_favorite, is_conflict, current_page, text_content)
-             VALUES (?1, ?2, '', '', '', 0, 0, '', '', 0, 0, 0, 0, 0, 0, ?3)",
-            rusqlite::params![id, title, content],
+            "INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size, page_count, author, description, imported_at, last_opened_at, modified_at, is_favorite, is_conflict, current_page)
+             VALUES (?1, ?2, '', '', '', 0, 0, '', '', 0, 0, 0, 0, 0, 0)",
+            rusqlite::params![id, title],
         ).unwrap();
+        fts::backfill_segments_from_text_content(&conn, id, "text/plain", content).unwrap();
     }
 
-    // FTS index is populated automatically by the fts_after_insert trigger
+    // FTS index is populated automatically by segment triggers
 
     // Search for "fox"
     let results = fts::search(&conn, "fox").unwrap();

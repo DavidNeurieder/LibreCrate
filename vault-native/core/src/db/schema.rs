@@ -30,7 +30,6 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             conflict_with TEXT,
             collection_id TEXT,
             encryption_iv BLOB,
-            text_content TEXT,
             barcode_format TEXT,
             barcode_value TEXT,
             current_page INTEGER NOT NULL DEFAULT 0,
@@ -61,10 +60,6 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             PRIMARY KEY (document_id, tag_id),
             FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
             FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
-        );
-
-        CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
-            title, author, description, text_content
         );
 
         -- Metadata-only index. Full text lives once, in document_text_segments.
@@ -100,19 +95,6 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             ON document_tags(document_id);
         CREATE INDEX IF NOT EXISTS idx_document_tags_tag_id
             ON document_tags(tag_id);
-
-        CREATE TRIGGER IF NOT EXISTS fts_after_insert AFTER INSERT ON documents BEGIN
-            INSERT INTO documents_fts(rowid, title, author, description, text_content)
-            VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
-        END;
-        CREATE TRIGGER IF NOT EXISTS fts_after_delete AFTER DELETE ON documents BEGIN
-            DELETE FROM documents_fts WHERE rowid = old.rowid;
-        END;
-        CREATE TRIGGER IF NOT EXISTS fts_after_update AFTER UPDATE OF title, author, description, text_content ON documents BEGIN
-            DELETE FROM documents_fts WHERE rowid = old.rowid;
-            INSERT INTO documents_fts(rowid, title, author, description, text_content)
-            VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
-        END;
 
         CREATE TRIGGER IF NOT EXISTS meta_fts_after_insert AFTER INSERT ON documents BEGIN
             INSERT INTO documents_meta_fts(rowid, title, author, description)
@@ -309,6 +291,19 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                         "INSERT INTO document_segments_fts(document_segments_fts) VALUES('rebuild');",
                     )?;
                 }
+
+                // Drop the legacy duplicate full-text store.
+                conn.execute_batch(
+                    "
+                    DROP TRIGGER IF EXISTS fts_after_insert;
+                    DROP TRIGGER IF EXISTS fts_after_delete;
+                    DROP TRIGGER IF EXISTS fts_after_update;
+                    DROP TABLE IF EXISTS documents_fts;
+                    ",
+                )?;
+                if column_exists(conn, "documents", "text_content")? {
+                    conn.execute_batch("ALTER TABLE documents DROP COLUMN text_content;")?;
+                }
             }
             other => {
                 return Err(rusqlite::Error::InvalidParameterName(format!(
@@ -411,13 +406,14 @@ mod tests {
             .unwrap()
             .exists([])
             .unwrap();
-        assert!(fts_exists);
+        assert!(!fts_exists, "legacy documents_fts should be removed");
         let meta_fts_exists: bool = conn
             .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='documents_meta_fts'")
             .unwrap()
             .exists([])
             .unwrap();
         assert!(meta_fts_exists);
+        assert!(!column_exists(&conn, "documents", "text_content").unwrap());
     }
 
     #[test]
@@ -512,26 +508,87 @@ mod tests {
     #[test]
     fn test_migrate_v2_backfills_segments_and_meta_index() {
         let conn = Connection::open_in_memory().unwrap();
-        // Build a v2-shaped DB using the current table creator, then remove
-        // the v3 additions and simulate a document imported before v3.
-        create_all_tables(&conn).unwrap();
+        // Simulate a v2 database: documents has text_content + legacy FTS,
+        // segments exist, but no meta FTS and no v3 cleanup.
         conn.execute_batch(
             "
-            DROP TRIGGER meta_fts_after_insert;
-            DROP TRIGGER meta_fts_after_delete;
-            DROP TRIGGER meta_fts_after_update;
-            DROP TABLE documents_meta_fts;
-            ",
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size,
+            CREATE TABLE documents (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                page_count INTEGER NOT NULL,
+                author TEXT NOT NULL,
+                description TEXT NOT NULL,
+                thumbnail_path TEXT,
+                imported_at INTEGER NOT NULL,
+                last_opened_at INTEGER NOT NULL,
+                modified_at INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                is_conflict INTEGER NOT NULL DEFAULT 0,
+                conflict_with TEXT,
+                collection_id TEXT,
+                encryption_iv BLOB,
+                text_content TEXT,
+                barcode_format TEXT,
+                barcode_value TEXT,
+                current_page INTEGER NOT NULL DEFAULT 0,
+                reading_position TEXT,
+                content_hash TEXT,
+                index_status TEXT NOT NULL DEFAULT 'pending',
+                indexed_at INTEGER NOT NULL DEFAULT 0,
+                index_error TEXT
+            );
+            CREATE VIRTUAL TABLE documents_fts USING fts5(title, author, description, text_content);
+            CREATE TRIGGER fts_after_insert AFTER INSERT ON documents BEGIN
+                INSERT INTO documents_fts(rowid, title, author, description, text_content)
+                VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
+            END;
+            CREATE TRIGGER fts_after_delete AFTER DELETE ON documents BEGIN
+                DELETE FROM documents_fts WHERE rowid = old.rowid;
+            END;
+            CREATE TRIGGER fts_after_update AFTER UPDATE OF title, author, description, text_content ON documents BEGIN
+                DELETE FROM documents_fts WHERE rowid = old.rowid;
+                INSERT INTO documents_fts(rowid, title, author, description, text_content)
+                VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
+            END;
+            CREATE TABLE document_text_segments (
+                id INTEGER PRIMARY KEY,
+                document_id TEXT NOT NULL,
+                format TEXT NOT NULL,
+                segment_index INTEGER NOT NULL,
+                location_kind TEXT NOT NULL,
+                location_key TEXT NOT NULL,
+                location_label TEXT NOT NULL,
+                page_number INTEGER,
+                text_content TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                UNIQUE(document_id, segment_index)
+            );
+            CREATE VIRTUAL TABLE document_segments_fts USING fts5(
+                text_content, content='document_text_segments', content_rowid='id'
+            );
+            CREATE TRIGGER seg_fts_after_insert AFTER INSERT ON document_text_segments BEGIN
+                INSERT INTO document_segments_fts(rowid, text_content) VALUES (new.id, new.text_content);
+            END;
+            CREATE TRIGGER seg_fts_after_delete AFTER DELETE ON document_text_segments BEGIN
+                INSERT INTO document_segments_fts(document_segments_fts, rowid, text_content)
+                VALUES ('delete', old.id, old.text_content);
+            END;
+            CREATE TRIGGER seg_fts_after_update AFTER UPDATE ON document_text_segments BEGIN
+                INSERT INTO document_segments_fts(document_segments_fts, rowid, text_content)
+                VALUES ('delete', old.id, old.text_content);
+                INSERT INTO document_segments_fts(rowid, text_content) VALUES (new.id, new.text_content);
+            END;
+            INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size,
                                     page_count, author, description, imported_at, last_opened_at,
                                     text_content)
              VALUES ('old1', 'Old Book', 'old.epub', 'application/epub+zip', 'files/old1', 10,
                      1, 'Jane Doe', 'A legacy book', 0, 0,
-                     'First chapter text.[SECTION=1]Second chapter text.[SECTION=2]')",
-            [],
+                     'First chapter text.[SECTION=1]Second chapter text.[SECTION=2]');
+            ",
         )
         .unwrap();
         set_schema_version(&conn, 2).unwrap();
@@ -565,6 +622,17 @@ mod tests {
             )
             .unwrap();
         assert_eq!(text_hits, 2);
+
+        // Legacy duplicate storage removed.
+        assert!(!column_exists(&conn, "documents", "text_content").unwrap());
+        let legacy_fts: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'documents_fts')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!legacy_fts);
     }
 
     #[test]

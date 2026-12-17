@@ -224,16 +224,72 @@ fn copy_text_content(
     current_conn: &Connection,
     doc_id: &str,
 ) -> Result<()> {
-    // DocumentRow omits text_content, so pull the indexed text straight from
-    // the backup DB. update_document_text_content fires fts_after_update, which
-    // repopulates the FTS row — without this, merged docs are not searchable.
+    // Prefer segment rows (single-copy model). Fall back to legacy
+    // documents.text_content for backups created before schema v3.
+    let has_segments: bool = backup_conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'document_text_segments')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if has_segments {
+        let mut stmt = backup_conn.prepare(
+            "SELECT format, segment_index, location_kind, location_key, location_label, page_number, text_content, content_hash
+             FROM document_text_segments WHERE document_id = ?1 ORDER BY segment_index",
+        )?;
+        let rows: Vec<crate::db::fts::DocumentSegmentRow> = stmt
+            .query_map(rusqlite::params![doc_id], |row| {
+                Ok(crate::db::fts::DocumentSegmentRow {
+                    document_id: doc_id.to_string(),
+                    format: row.get(0)?,
+                    segment_index: row.get(1)?,
+                    location_kind: row.get(2)?,
+                    location_key: row.get(3)?,
+                    location_label: row.get(4)?,
+                    page_number: row.get(5)?,
+                    text_content: row.get(6)?,
+                    content_hash: row.get(7)?,
+                })
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        if !rows.is_empty() {
+            crate::db::fts::upsert_document_segments(current_conn, doc_id, &rows)?;
+            return Ok(());
+        }
+    }
+
+    // Legacy fallback.
+    let has_text: bool = backup_conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name = 'text_content'",
+            [],
+            |r| r.get::<_, i64>(0).map(|v| v > 0),
+        )
+        .unwrap_or(false);
+    if !has_text {
+        return Ok(());
+    }
     let content: rusqlite::Result<Option<String>> = backup_conn.query_row(
         "SELECT text_content FROM documents WHERE id = ?1",
         rusqlite::params![doc_id],
         |row| row.get(0),
     );
     if let Ok(Some(text)) = content {
-        crate::db::queries::update_document_text_content(current_conn, doc_id, Some(&text))?;
+        let mime: String = backup_conn
+            .query_row(
+                "SELECT mime_type FROM documents WHERE id = ?1",
+                rusqlite::params![doc_id],
+                |row| row.get(0),
+            )
+            .unwrap_or_default();
+        let _ = crate::db::fts::backfill_segments_from_text_content(
+            current_conn,
+            doc_id,
+            &mime,
+            &text,
+        );
     }
     Ok(())
 }
@@ -492,10 +548,10 @@ mod tests {
         );
         let existing_conn = open_encrypted(existing_path.to_str().unwrap(), &mk).unwrap();
 
-        // Force document inserts to fail mid-merge: the FTS insert trigger
-        // references a table we drop, so `add_document` returns an error.
+        // Force document inserts to fail mid-merge: the metadata FTS insert
+        // trigger references a table we drop, so `add_document` returns an error.
         existing_conn
-            .execute_batch("DROP TABLE documents_fts")
+            .execute_batch("DROP TABLE documents_meta_fts")
             .unwrap();
 
         let backup_path = tmp.path().join("backup.db");

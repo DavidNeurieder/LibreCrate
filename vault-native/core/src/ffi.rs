@@ -427,6 +427,17 @@ impl DbHandle {
             .conn
             .as_ref()
             .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        // Legacy path: older DBs kept full text in documents.text_content.
+        let has_text_content: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name = 'text_content'",
+                [],
+                |r| r.get::<_, i64>(0).map(|v| v > 0),
+            )
+            .unwrap_or(false);
+        if !has_text_content {
+            return Ok(0);
+        }
         let mut stmt = conn.prepare(
             "SELECT id, mime_type, text_content FROM documents
              WHERE text_content IS NOT NULL AND TRIM(text_content) != ''

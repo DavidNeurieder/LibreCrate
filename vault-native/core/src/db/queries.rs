@@ -268,18 +268,20 @@ pub fn update_document_full(
     Ok(affected > 0)
 }
 
-/// Update only the indexed text for a document. The `fts_after_update` trigger
-/// keeps the FTS index in sync, so search finds the new content immediately.
+/// Back-compat no-op for the removed `documents.text_content` column.
+/// Text is stored once in `document_text_segments`; callers should update
+/// segments via `crate::db::fts`.
 pub fn update_document_text_content(
     conn: &Connection,
     id: &str,
-    text_content: Option<&str>,
+    _text_content: Option<&str>,
 ) -> Result<bool> {
-    let affected = conn.execute(
-        "UPDATE documents SET text_content = ?1 WHERE id = ?2",
-        params![text_content.unwrap_or(""), id],
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1)",
+        params![id],
+        |r| r.get(0),
     )?;
-    Ok(affected > 0)
+    Ok(exists)
 }
 
 pub fn set_reading_position(conn: &Connection, id: &str, position: &str) -> Result<bool> {
@@ -306,31 +308,14 @@ pub fn set_current_page(conn: &Connection, id: &str, page: i32) -> Result<bool> 
     Ok(affected > 0)
 }
 
-/// Add a document with text_content for full-text search.
-/// The FTS index is populated automatically by the fts_after_insert trigger.
+/// Add a document. `text_content` is accepted for API compatibility but is not
+/// stored on the document row; full text lives in `document_text_segments`.
 pub fn add_document_full(
     conn: &Connection,
     doc: &DocumentRow,
-    text_content: Option<&str>,
+    _text_content: Option<&str>,
 ) -> Result<()> {
-    conn.execute(
-        "INSERT OR REPLACE INTO documents (id, title, file_name, mime_type, file_path, file_size, page_count,
-         author, description, thumbnail_path, imported_at, last_opened_at, modified_at,
-         is_favorite, is_conflict, conflict_with, collection_id, encryption_iv, current_page,
-         reading_position, barcode_format, barcode_value, content_hash, text_content)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
-         ?20, ?21, ?22, ?23, ?24)",
-        params![
-            doc.id, doc.title, doc.file_name, doc.mime_type, doc.file_path,
-            doc.file_size, doc.page_count, doc.author, doc.description, doc.thumbnail_path,
-            doc.imported_at, doc.last_opened_at, doc.modified_at,
-            doc.is_favorite as i32, doc.is_conflict as i32, doc.conflict_with, doc.collection_id,
-            doc.encryption_iv, doc.current_page,
-            doc.reading_position, doc.barcode_format, doc.barcode_value, doc.content_hash,
-            text_content.unwrap_or(""),
-        ],
-    )?;
-    Ok(())
+    add_document(conn, doc)
 }
 
 // ---------------------------------------------------------------------------
@@ -554,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn test_update_document_text_content_reindexes_fts() {
+    fn test_update_document_text_content_compat_noop() {
         let conn = setup_db();
         let doc = DocumentRow {
             id: "fts1".into(),
@@ -569,15 +554,8 @@ mod tests {
         };
         add_document(&conn, &doc).unwrap();
 
-        assert!(crate::db::fts::search(&conn, "blahblah")
-            .unwrap()
-            .is_empty());
-
-        update_document_text_content(&conn, "fts1", Some("now with a blahblah marker")).unwrap();
-        let results = crate::db::fts::search(&conn, "blahblah").unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id, "fts1");
-
+        // Legacy column is gone; the compat function only reports existence.
+        assert!(update_document_text_content(&conn, "fts1", Some("ignored")).unwrap());
         assert!(!update_document_text_content(&conn, "nonexistent", None).unwrap());
     }
 
