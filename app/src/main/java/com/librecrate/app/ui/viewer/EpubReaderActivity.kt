@@ -98,6 +98,7 @@ import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.input.DragEvent
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
+import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.preferences.FontFamily
 import org.readium.r2.shared.publication.Link
@@ -105,6 +106,7 @@ import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.util.Try
+import org.readium.r2.shared.publication.services.search.search
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.shared.util.mediatype.MediaType
@@ -297,7 +299,7 @@ private fun EpubReaderScreen(
     var showTocSheet by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var searchHits by remember { mutableStateOf<List<DocumentSearchHit>>(emptyList()) }
+    var searchHits by remember { mutableStateOf<List<Locator>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var currentHitIndex by remember { mutableStateOf(0) }
     var isFavorite by remember { mutableStateOf(document?.isFavorite ?: false) }
@@ -306,31 +308,77 @@ private fun EpubReaderScreen(
     fun navigateForward() { (activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment)?.goForward(true) }
     fun navigateBackward() { (activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment)?.goBackward(true) }
 
-    fun navigateToHit(hit: DocumentSearchHit) {
-        if (publication == null) return
-        // Segment section numbers are 1-based; readingOrder indices are 0-based.
-        val section = ((hit.pageNumber ?: 1) - 1).coerceAtLeast(0)
-        if (section >= publication.readingOrder.size) return
+    fun navigateToHit(locator: Locator) {
         val frag = activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment ?: return
-        frag.go(publication.readingOrder[section], true)
+        scope.launch {
+            frag.go(locator, true)
+            val decoration = Decoration(
+                id = "search-hit",
+                locator = locator,
+                style = Decoration.Style.Highlight(tint = 0xFFFFFF00.toInt(), isActive = true),
+            )
+            frag.applyDecorations(listOf(decoration), "search")
+        }
     }
     fun runSearch(query: String) {
         searchQuery = query
-        val docId = document?.id
-        if (docId == null || query.length < 2) {
+        val pub = publication
+        if (pub == null || query.length < 2) {
             searchHits = emptyList()
             currentHitIndex = 0
             searching = false
+            scope.launch {
+                val frag = activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment
+                frag?.applyDecorations(emptyList(), "search")
+            }
             return
         }
         searching = true
         scope.launch(Dispatchers.IO) {
-            val repo = (activity?.application as? LibreCrateApplication)?.vaultRepository
-            val hits = repo?.searchDocumentHits(docId, query) ?: emptyList()
+            val hits = mutableListOf<Locator>()
+            try {
+                val iterator = pub.search(query)
+                if (iterator != null) {
+                    try {
+                        while (hits.size < 200) {
+                            val page = iterator.next()
+                            val collection = page.getOrNull() ?: break
+                            hits.addAll(collection.locators)
+                        }
+                    } finally {
+                        iterator.close()
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall back to DB/section search below.
+            }
+
+            // Fallback: use indexed section hits when Readium search is unavailable.
+            if (hits.isEmpty()) {
+                val docId = document?.id
+                val repo = (activity?.application as? LibreCrateApplication)?.vaultRepository
+                val dbHits = if (docId != null) repo?.searchDocumentHits(docId, query).orEmpty() else emptyList()
+                val fallback = dbHits.mapNotNull { hit ->
+                    val section = ((hit.pageNumber ?: 1) - 1).coerceAtLeast(0)
+                    pub.readingOrder.getOrNull(section)?.let { link ->
+                        pub.locatorFromLink(link)
+                    }
+                }
+                hits.addAll(fallback)
+            }
+
             withContext(Dispatchers.Main) {
                 searchHits = hits
                 currentHitIndex = 0
                 searching = false
+                if (hits.isNotEmpty()) {
+                    navigateToHit(hits[0])
+                } else {
+                    val frag = activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment
+                    if (frag != null) {
+                        scope.launch { frag.applyDecorations(emptyList(), "search") }
+                    }
+                }
             }
         }
     }
@@ -432,6 +480,12 @@ private fun EpubReaderScreen(
                     Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                         searchHits.forEachIndexed { index, hit ->
                             val selected = index == currentHitIndex
+                            val label = hit.title?.trim().takeUnless { it.isNullOrEmpty() }
+                                ?: "Match ${index + 1}"
+                            val snippet = hit.text.highlight?.takeIf { it.isNotBlank() }
+                                ?: listOfNotNull(hit.text.before?.takeLast(30), hit.text.after?.take(30))
+                                    .joinToString("")
+                                    .ifBlank { "Match" }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -443,12 +497,12 @@ private fun EpubReaderScreen(
                                     .padding(vertical = 6.dp),
                             ) {
                                 Text(
-                                    text = hit.locationLabel,
+                                    text = label,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = stripHighlightTags(hit.snippet),
+                                    text = snippet,
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
