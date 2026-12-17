@@ -492,7 +492,6 @@ fun ViewerScreen(
                         DocumentType.NOTE -> NoteEditor(
                             document = doc,
                             filePath = file.absolutePath,
-                            onSaved = { viewModel.loadDocument(documentId) },
                         )
                         DocumentType.IMAGE -> ImageViewer(file = file, document = doc)
                         DocumentType.UNKNOWN -> EmptyState(

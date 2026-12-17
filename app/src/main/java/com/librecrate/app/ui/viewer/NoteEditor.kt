@@ -18,7 +18,7 @@ import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,22 +26,26 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.librecrate.app.LibreCrateApplication
 import com.librecrate.app.data.model.Document
 import com.librecrate.app.util.ErrorLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -52,24 +56,25 @@ import org.commonmark.parser.Parser
 import org.commonmark.renderer.html.HtmlRenderer
 import java.io.File
 
+private enum class SaveState { Idle, Dirty, Saving, Saved, Error }
 
 @Composable
 fun NoteEditor(
     document: Document,
     filePath: String,
-    onSaved: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as LibreCrateApplication
     val vault = app.vaultRepository
     val parser = remember { Parser.builder().build() }
     val htmlRenderer = remember { HtmlRenderer.builder().build() }
-    var text by remember(document.id) { mutableStateOf("") }
-    var wordCount by remember { mutableIntStateOf(0) }
-    var charCount by remember { mutableIntStateOf(0) }
+    var editor by remember(document.id) { mutableStateOf(TextFieldValue("")) }
+    var loaded by remember(document.id) { mutableStateOf(false) }
+    var lastSavedText by remember(document.id) { mutableStateOf("") }
     var saveJob by remember { mutableStateOf<Job?>(null) }
-    var loaded by remember { mutableStateOf(false) }
+    var saveState by remember(document.id) { mutableStateOf(SaveState.Idle) }
     val scope = rememberCoroutineScope()
+
     LaunchedEffect(document.id, filePath) {
         val content = withContext(Dispatchers.IO) {
             try {
@@ -79,45 +84,140 @@ fun NoteEditor(
                 vault.exportDocumentFile(document.id)?.decodeToString() ?: ""
             }
         }
-        text = content
+        editor = TextFieldValue(content, TextRange(content.length))
+        lastSavedText = content
         loaded = true
-        updateCounts(content) { w, c -> wordCount = w; charCount = c }
+        saveState = SaveState.Idle
     }
-    LaunchedEffect(text) {
+
+    fun saveNow(text: String, showSaved: Boolean = true) {
+        saveJob?.cancel()
+        if (!loaded || text == lastSavedText) {
+            if (showSaved && saveState == SaveState.Dirty) saveState = SaveState.Saved
+            return
+        }
+        saveState = SaveState.Saving
+        saveJob = scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                vault.updateDocumentContent(
+                    id = document.id,
+                    fileData = text.toByteArray(),
+                    textContent = text,
+                    description = text.take(200),
+                )
+            }
+            if (ok) {
+                lastSavedText = text
+                saveState = SaveState.Saved
+            } else {
+                saveState = SaveState.Error
+            }
+        }
+    }
+
+    // Autosave after edits.
+    LaunchedEffect(editor.text, loaded) {
         if (!loaded) return@LaunchedEffect
+        if (editor.text == lastSavedText) {
+            if (saveState != SaveState.Saving) saveState = SaveState.Saved
+            return@LaunchedEffect
+        }
+        saveState = SaveState.Dirty
         saveJob?.cancel()
         saveJob = launch {
             delay(1000L)
-            saveNoteInternal(app, vault, document, text)
+            val text = editor.text
+            if (text == lastSavedText) return@launch
+            saveState = SaveState.Saving
+            val ok = withContext(Dispatchers.IO) {
+                vault.updateDocumentContent(
+                    id = document.id,
+                    fileData = text.toByteArray(),
+                    textContent = text,
+                    description = text.take(200),
+                )
+            }
+            if (ok) {
+                lastSavedText = text
+                saveState = SaveState.Saved
+            } else {
+                saveState = SaveState.Error
+            }
         }
     }
+
+    // Best-effort flush when leaving the editor.
+    val latestEditor by rememberUpdatedState(editor)
+    val latestLoaded by rememberUpdatedState(loaded)
+    val latestSaved by rememberUpdatedState(lastSavedText)
+    DisposableEffect(document.id) {
+        onDispose {
+            val text = latestEditor.text
+            if (latestLoaded && text != latestSaved) {
+                // Fire-and-forget; repository uses app-scoped IO.
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        vault.updateDocumentContent(
+                            id = document.id,
+                            fileData = text.toByteArray(),
+                            textContent = text,
+                            description = text.take(200),
+                        )
+                    } catch (_: CancellationException) {
+                    } catch (e: Exception) {
+                        ErrorLogger.logWarning(context, "NoteEditor", "Flush save failed", e)
+                    }
+                }
+            }
+        }
+    }
+
+    val (wordCount, charCount) = remember(editor.text) { counts(editor.text) }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FormatToolbarButton(icon = Icons.Filled.FormatBold, contentDescription = "Bold", onClick = { text = "$text****" })
-            FormatToolbarButton(icon = Icons.Filled.FormatItalic, contentDescription = "Italic", onClick = { text = "$text**" })
-            FormatToolbarButton(icon = Icons.Filled.Title, contentDescription = "Heading", onClick = { text = "$text\n# " })
-            FormatToolbarButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet list", onClick = { text = "$text\n- " })
+            FormatToolbarButton(icon = Icons.Filled.FormatBold, contentDescription = "Bold") {
+                editor = editor.insertAround("**", "**", "bold")
+            }
+            FormatToolbarButton(icon = Icons.Filled.FormatItalic, contentDescription = "Italic") {
+                editor = editor.insertAround("*", "*", "italic")
+            }
+            FormatToolbarButton(icon = Icons.Filled.Title, contentDescription = "Heading") {
+                editor = editor.insertLinePrefix("# ")
+            }
+            FormatToolbarButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet list") {
+                editor = editor.insertLinePrefix("- ")
+            }
             Spacer(Modifier.weight(1f))
-            Text("$wordCount words | $charCount chars", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "$wordCount words | $charCount chars · ${saveState.label()}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (saveState == SaveState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Divider()
+        HorizontalDivider()
         OutlinedTextField(
-            value = text,
-            onValueChange = { newText ->
-                text = newText
-                updateCounts(newText) { w, c -> wordCount = w; charCount = c }
-            },
+            value = editor,
+            onValueChange = { editor = it },
             modifier = Modifier.fillMaxWidth().weight(0.5f).padding(8.dp),
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-            colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+            ),
         )
-        Divider()
+        HorizontalDivider()
         Box(modifier = Modifier.fillMaxWidth().weight(0.5f).padding(8.dp)) {
-            val html = remember(text, parser, htmlRenderer) {
-                try { val node: Node = parser.parse(text); htmlRenderer.render(node) } catch (e: Exception) { ErrorLogger.logWarning(context, "NoteEditor", "Preview render failed", e); "<p>Preview error</p>" }
+            val html = remember(editor.text, parser, htmlRenderer) {
+                try {
+                    val node: Node = parser.parse(editor.text)
+                    htmlRenderer.render(node)
+                } catch (e: Exception) {
+                    ErrorLogger.logWarning(context, "NoteEditor", "Preview render failed", e)
+                    "<p>Preview error</p>"
+                }
             }
             AndroidView(
                 factory = { ctx ->
@@ -126,7 +226,9 @@ fun NoteEditor(
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        webViewClient = object : WebViewClient() { override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
+                        }
                     }
                 },
                 update = { webView ->
@@ -140,41 +242,61 @@ fun NoteEditor(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        Divider()
+        HorizontalDivider()
         Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.Center) {
             Button(
-                onClick = {
-                    saveJob?.cancel()
-                    scope.launch { saveNoteInternal(app, vault, document, text); onSaved() }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
-            ) { Text("Save") }
+                onClick = { saveNow(editor.text) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            ) { Text(if (saveState == SaveState.Saving) "Saving..." else "Save") }
         }
     }
 }
-@Composable
-private fun FormatToolbarButton(icon: androidx.compose.ui.graphics.vector.ImageVector, contentDescription: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick) { Icon(imageVector = icon, contentDescription = contentDescription, modifier = Modifier.size(20.dp)) }
+
+private fun SaveState.label(): String = when (this) {
+    SaveState.Idle -> "Loaded"
+    SaveState.Dirty -> "Edited"
+    SaveState.Saving -> "Saving"
+    SaveState.Saved -> "Saved"
+    SaveState.Error -> "Save failed"
 }
-private suspend fun saveNoteInternal(
-    app: LibreCrateApplication,
-    vault: com.librecrate.app.data.vault.VaultRepository,
-    document: Document,
-    content: String,
+
+@Composable
+private fun FormatToolbarButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
 ) {
-    withContext(Dispatchers.IO) {
-        vault.importDocument(
-            id = document.id,
-            title = document.title,
-            fileData = content.encodeToByteArray(),
-            mimeType = document.mimeType,
-            author = document.author,
-            description = content.take(200),
-            textContent = content,
-        )
+    IconButton(onClick = onClick) {
+        Icon(imageVector = icon, contentDescription = contentDescription, modifier = Modifier.size(20.dp))
     }
 }
-private fun updateCounts(content: String, onResult: (Int, Int) -> Unit) {
+
+private fun TextFieldValue.insertAround(prefix: String, suffix: String, placeholder: String): TextFieldValue {
+    val start = selection.min.coerceIn(0, text.length)
+    val end = selection.max.coerceIn(0, text.length)
+    val selected = text.substring(start, end).ifEmpty { placeholder }
+    val newText = text.substring(0, start) + prefix + selected + suffix + text.substring(end)
+    val cursor = start + prefix.length + selected.length
+    return copy(text = newText, selection = TextRange(cursor))
+}
+
+private fun TextFieldValue.insertLinePrefix(prefix: String): TextFieldValue {
+    val start = selection.min.coerceIn(0, text.length)
+    val end = selection.max.coerceIn(0, text.length)
+    val lineStart = text.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
+    val selected = text.substring(lineStart, end)
+    val transformed = selected.split('\n').joinToString("\n") { line ->
+        if (line.startsWith(prefix)) line else prefix + line
+    }
+    val newText = text.substring(0, lineStart) + transformed + text.substring(end)
+    val cursor = lineStart + transformed.length
+    return copy(text = newText, selection = TextRange(cursor))
+}
+
+private fun counts(content: String): Pair<Int, Int> {
     val words = content.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
-    onResult(words, content.length)
+    return words to content.length
 }

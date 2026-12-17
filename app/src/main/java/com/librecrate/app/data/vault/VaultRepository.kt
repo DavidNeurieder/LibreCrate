@@ -326,6 +326,21 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "importDocument failed", e); null
         }
     }
+
+    suspend fun updateDocumentContent(
+        id: String,
+        fileData: ByteArray,
+        textContent: String?,
+        description: String? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            handle?.updateDocumentContent(
+                context.filesDir.absolutePath, id, fileData, textContent, description,
+            ) ?: false
+        } catch (e: Exception) {
+            ErrorLogger.logException(context, TAG, "updateDocumentContent failed for $id", e); false
+        }
+    }
     suspend fun exportDocumentFile(id: String): ByteArray? = withContext(Dispatchers.IO) {
         try {
             handle?.exportDocumentFile(context.filesDir.absolutePath, id)

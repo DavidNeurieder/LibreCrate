@@ -590,6 +590,78 @@ fn extension_for_mime(mime: &str) -> Option<&'static str> {
     }
 }
 
+/// Update an existing document's file content and search segments in place.
+/// Returns `Ok(true)` when the document existed and was updated.
+pub fn update_document_content(
+    conn: &Connection,
+    base_dir: &Path,
+    id: &str,
+    file_data: &[u8],
+    text_content: Option<&str>,
+    description: Option<&str>,
+    key: Option<&[u8]>,
+) -> rusqlite::Result<bool> {
+    let Some(doc) = queries::get_document(conn, id)? else {
+        return Ok(false);
+    };
+
+    let content_hash = hex::encode(Sha256::digest(file_data));
+    let (stored_data, iv): (Vec<u8>, Vec<u8>) = if let Some(k) = key {
+        let (real_iv, ct) = aes_gcm::encrypt_bytes(file_data, k).ok_or_else(|| {
+            rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(
+                "encryption failed",
+            )))
+        })?;
+        let mut out = real_iv.clone();
+        out.extend_from_slice(&ct);
+        (out, real_iv)
+    } else {
+        let dummy_iv: Vec<u8> = (0..aes_gcm::IV_LENGTH)
+            .map(|_| rand::random::<u8>())
+            .collect();
+        (file_data.to_vec(), dummy_iv)
+    };
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+
+    save_file(base_dir, id, &stored_data)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+
+    conn.execute(
+        "UPDATE documents
+         SET file_size = ?1, modified_at = ?2, content_hash = ?3, encryption_iv = ?4, description = ?5
+         WHERE id = ?6",
+        rusqlite::params![
+            file_data.len() as i64,
+            now,
+            content_hash,
+            iv,
+            description.unwrap_or(&doc.description),
+            id,
+        ],
+    )?;
+
+    match text_content {
+        Some(text) if !text.trim().is_empty() => {
+            let _ =
+                crate::db::fts::backfill_segments_from_text_content(conn, id, &doc.mime_type, text);
+        }
+        Some(_) => {
+            crate::db::fts::delete_document_segments(conn, id)?;
+            let _ = conn.execute(
+                "UPDATE documents SET index_status = 'indexed', indexed_at = ?1, index_error = NULL WHERE id = ?2",
+                rusqlite::params![now, id],
+            );
+        }
+        None => {}
+    }
+
+    Ok(true)
+}
+
 /// Import a document: store the file blob (encrypted if key is provided), insert DB row, and index into FTS5.
 /// Returns the document ID.
 #[allow(clippy::too_many_arguments)]
@@ -770,6 +842,38 @@ mod tests {
         assert_eq!(queries::list_documents(&conn).unwrap().len(), 0);
     }
 
+
+    #[test]
+    fn test_update_document_content_updates_file_hash_and_segments() {
+        let mk = (0..32).collect::<Vec<u8>>();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("test.db");
+        let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
+        let base = tmp.path();
+
+        let id = import_document(
+            &conn, base, "n1", "Note", b"hello", "text/markdown", "", "", Some("hello"), Some(&mk),
+        ).unwrap();
+        assert_eq!(id, "n1");
+
+        let updated = update_document_content(
+            &conn, base, "n1", b"hello world", Some("hello world"), Some("hello world"), Some(&mk),
+        ).unwrap();
+        assert!(updated);
+
+        let exported = export_document_file(&conn, base, "n1", Some(mk.as_slice())).unwrap();
+        assert_eq!(exported, b"hello world");
+
+        let doc = queries::get_document(&conn, "n1").unwrap().unwrap();
+        assert_eq!(doc.description, "hello world");
+        assert_eq!(doc.file_size, 11);
+
+        let hits = crate::db::fts::search_document_hits(&conn, "n1", "world", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+
+        let missing = update_document_content(&conn, base, "missing", b"x", Some("x"), None, Some(&mk)).unwrap();
+        assert!(!missing);
+    }
     #[test]
     fn test_import_export_roundtrip_no_key() {
         let tmp = tempfile::TempDir::new().unwrap();

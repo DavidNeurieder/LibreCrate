@@ -504,6 +504,34 @@ impl DbHandle {
         )?)
     }
 
+    pub fn update_document_content(
+        &self,
+        base_dir: String,
+        id: String,
+        file_data: Vec<u8>,
+        text_content: Option<String>,
+        description: Option<String>,
+    ) -> Result<bool, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let base = std::path::Path::new(&base_dir);
+        Ok(crate::db::storage::update_document_content(
+            conn,
+            base,
+            &id,
+            &file_data,
+            text_content.as_deref(),
+            description.as_deref(),
+            state.encryption_key.as_ref().map(|k| k.as_slice()),
+        )?)
+    }
+
     pub fn export_document_file(
         &self,
         base_dir: String,
