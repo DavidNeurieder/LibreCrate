@@ -26,6 +26,7 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             last_opened_at INTEGER NOT NULL,
             modified_at INTEGER NOT NULL DEFAULT 0,
             is_favorite INTEGER NOT NULL DEFAULT 0,
+            is_archived INTEGER NOT NULL DEFAULT 0,
             is_conflict INTEGER NOT NULL DEFAULT 0,
             conflict_with TEXT,
             collection_id TEXT,
@@ -136,9 +137,10 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
 ///   1 — add `content_hash` column
 ///   2 — document_text_segments FTS index + index status columns
 ///   3 — metadata FTS index; segment text backfilled from legacy full text
+///   4 — add `is_archived` to documents
 ///
 /// The version written by [`create_all_tables`].
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 /// Migrate the schema from an older version up to [`CURRENT_SCHEMA_VERSION`].
 ///
@@ -303,6 +305,14 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                 )?;
                 if column_exists(conn, "documents", "text_content")? {
                     conn.execute_batch("ALTER TABLE documents DROP COLUMN text_content;")?;
+                }
+            }
+            // v3 -> v4: archive flag for notes/documents.
+            3 => {
+                if !column_exists(conn, "documents", "is_archived")? {
+                    conn.execute_batch(
+                        "ALTER TABLE documents ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0",
+                    )?;
                 }
             }
             other => {

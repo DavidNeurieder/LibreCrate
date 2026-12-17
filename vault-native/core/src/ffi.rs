@@ -652,6 +652,22 @@ impl DbHandle {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn set_document_archived(
+        &self,
+        id: String,
+        is_archived: bool,
+    ) -> Result<bool, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::queries::set_document_archived(conn, &id, is_archived)?)
+    }
+
     pub fn update_document_full(
         &self,
         id: String,

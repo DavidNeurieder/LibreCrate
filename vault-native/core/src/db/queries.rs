@@ -17,6 +17,7 @@ pub struct DocumentRow {
     pub last_opened_at: i64,
     pub modified_at: i64,
     pub is_favorite: bool,
+    pub is_archived: bool,
     pub is_conflict: bool,
     pub conflict_with: Option<String>,
     pub collection_id: Option<String>,
@@ -60,22 +61,23 @@ pub(crate) fn document_from_row(row: &rusqlite::Row) -> rusqlite::Result<Documen
         last_opened_at: row.get(11)?,
         modified_at: row.get(12)?,
         is_favorite: row.get::<_, i32>(13)? != 0,
-        is_conflict: row.get::<_, i32>(14)? != 0,
-        conflict_with: row.get(15)?,
-        collection_id: row.get(16)?,
-        encryption_iv: row.get(17)?,
-        current_page: row.get(18)?,
-        reading_position: row.get(19)?,
-        barcode_format: row.get(20)?,
-        barcode_value: row.get(21)?,
-        content_hash: row.get(22)?,
+        is_archived: row.get::<_, i32>(14)? != 0,
+        is_conflict: row.get::<_, i32>(15)? != 0,
+        conflict_with: row.get(16)?,
+        collection_id: row.get(17)?,
+        encryption_iv: row.get(18)?,
+        current_page: row.get(19)?,
+        reading_position: row.get(20)?,
+        barcode_format: row.get(21)?,
+        barcode_value: row.get(22)?,
+        content_hash: row.get(23)?,
     })
 }
 
 const DOCUMENT_COLUMNS: &str =
     "id, title, file_name, mime_type, file_path, file_size, page_count, \
      author, description, thumbnail_path, imported_at, last_opened_at, \
-     modified_at, is_favorite, is_conflict, conflict_with, collection_id, \
+     modified_at, is_favorite, is_archived, is_conflict, conflict_with, collection_id, \
      encryption_iv, current_page, reading_position, barcode_format, barcode_value, \
      content_hash";
 
@@ -189,15 +191,15 @@ pub fn add_document(conn: &Connection, doc: &DocumentRow) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO documents (id, title, file_name, mime_type, file_path, file_size, page_count,
          author, description, thumbnail_path, imported_at, last_opened_at, modified_at,
-         is_favorite, is_conflict, conflict_with, collection_id, encryption_iv, current_page,
+         is_favorite, is_archived, is_conflict, conflict_with, collection_id, encryption_iv, current_page,
          reading_position, barcode_format, barcode_value, content_hash)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
-         ?20, ?21, ?22, ?23)",
+         ?20, ?21, ?22, ?23, ?24)",
         params![
             doc.id, doc.title, doc.file_name, doc.mime_type, doc.file_path,
             doc.file_size, doc.page_count, doc.author, doc.description, doc.thumbnail_path,
             doc.imported_at, doc.last_opened_at, doc.modified_at,
-            doc.is_favorite as i32, doc.is_conflict as i32, doc.conflict_with, doc.collection_id,
+            doc.is_favorite as i32, doc.is_archived as i32, doc.is_conflict as i32, doc.conflict_with, doc.collection_id,
             doc.encryption_iv, doc.current_page,
             doc.reading_position, doc.barcode_format, doc.barcode_value, doc.content_hash,
         ],
@@ -207,6 +209,18 @@ pub fn add_document(conn: &Connection, doc: &DocumentRow) -> Result<()> {
 
 pub fn delete_document(conn: &Connection, id: &str) -> Result<bool> {
     let affected = conn.execute("DELETE FROM documents WHERE id = ?", params![id])?;
+    Ok(affected > 0)
+}
+
+pub fn set_document_archived(conn: &Connection, id: &str, is_archived: bool) -> Result<bool> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let affected = conn.execute(
+        "UPDATE documents SET is_archived = ?1, modified_at = ?2 WHERE id = ?3",
+        params![is_archived as i32, now, id],
+    )?;
     Ok(affected > 0)
 }
 

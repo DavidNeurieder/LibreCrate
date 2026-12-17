@@ -107,6 +107,13 @@ class VaultRepository(private val context: Context) {
         if (deleted) refreshAll()
         deleted
     }
+    suspend fun setDocumentArchived(id: String, isArchived: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val result = try { handle?.setDocumentArchived(id, isArchived) ?: false } catch (e: Exception) {
+            ErrorLogger.logException(context, TAG, "setDocumentArchived failed", e); false
+        }
+        if (result) refreshAll()
+        result
+    }
     suspend fun documentCount(): Int = withContext(Dispatchers.IO) {
         listDocuments().size
     }
@@ -435,6 +442,7 @@ fun DocumentRow.toUiModel() = Document(
     lastOpenedAt = lastOpenedAt,
     modifiedAt = modifiedAt,
     isFavorite = isFavorite,
+    isArchived = isArchived,
     isConflict = isConflict,
     conflictWith = conflictWith,
     collectionId = collectionId,
@@ -460,6 +468,7 @@ fun Document.toFfi() = DocumentRow(
     lastOpenedAt = lastOpenedAt,
     modifiedAt = modifiedAt,
     isFavorite = isFavorite,
+    isArchived = isArchived,
     isConflict = isConflict,
     conflictWith = conflictWith,
     collectionId = collectionId,

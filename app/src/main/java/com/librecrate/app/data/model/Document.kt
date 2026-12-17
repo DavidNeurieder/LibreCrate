@@ -15,6 +15,7 @@ data class Document(
     val lastOpenedAt: Long = 0,
     val modifiedAt: Long = importedAt,
     val isFavorite: Boolean = false,
+    val isArchived: Boolean = false,
     val isConflict: Boolean = false,
     val conflictWith: String? = null,
     val collectionId: String? = null,

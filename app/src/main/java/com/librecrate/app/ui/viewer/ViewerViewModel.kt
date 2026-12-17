@@ -102,6 +102,15 @@ class ViewerViewModel @JvmOverloads constructor(
             _document.value = doc.copy(isFavorite = !doc.isFavorite)
         }
     }
+    fun toggleArchive() {
+        val doc = _document.value ?: return
+        viewModelScope.launch {
+            val newValue = !doc.isArchived
+            if (vault.setDocumentArchived(doc.id, newValue)) {
+                _document.value = doc.copy(isArchived = newValue)
+            }
+        }
+    }
     fun renameDocument(newTitle: String) {
         val doc = _document.value ?: return
         viewModelScope.launch {

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
@@ -410,6 +411,11 @@ fun ViewerScreen(
                                         null,
                                     )
                                 },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (document!!.isArchived) "Unarchive" else "Archive") },
+                                onClick = { showMore = false; viewModel.toggleArchive() },
+                                leadingIcon = { Icon(Icons.Outlined.Archive, null) },
                             )
                             DropdownMenuItem(
                                 text = { Text("Delete") },

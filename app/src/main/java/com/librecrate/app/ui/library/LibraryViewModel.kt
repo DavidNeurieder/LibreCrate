@@ -50,15 +50,15 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
     val selectedSort = MutableStateFlow(SortOption.RECENTLY_OPENED)
     val filterType = MutableStateFlow<DocumentType?>(null)
     val favoritesOnly = MutableStateFlow(false)
+    val showArchivedOnly = MutableStateFlow(false)
 
     val documents: StateFlow<List<Document>> = combine(
-        vault.documents,
-        searchQuery,
-        selectedSort,
-        filterType,
-        favoritesOnly,
-    ) { docs: List<Document>, query: String, sort: SortOption, type: DocumentType?, favs: Boolean ->
-        var result = docs
+        combine(vault.documents, searchQuery, selectedSort) { docs, query, sort -> Triple(docs, query, sort) },
+        combine(filterType, favoritesOnly, showArchivedOnly) { type, favs, archivedOnly -> Triple(type, favs, archivedOnly) },
+    ) { left, right ->
+        val (docs, query, sort) = left
+        val (type, favs, archivedOnly) = right
+        var result = docs.filter { it.isArchived == archivedOnly }
         if (query.isNotBlank()) {
             val q = query.lowercase()
             result = result.filter { doc ->
@@ -123,6 +123,10 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
         viewModelScope.launch { vault.updateDocument(document.id, document.title, !document.isFavorite) }
     }
 
+    fun toggleArchive(document: Document) {
+        viewModelScope.launch { vault.setDocumentArchived(document.id, !document.isArchived) }
+    }
+
     fun deleteDocument(document: Document) {
         viewModelScope.launch { vault.deleteDocumentFull(document.id) }
     }
@@ -130,6 +134,7 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
     fun setSort(sort: SortOption) { selectedSort.value = sort }
     fun setFilter(type: DocumentType?) { filterType.value = type }
     fun search(query: String) { searchQuery.value = query }
+    fun setShowArchivedOnly(value: Boolean) { showArchivedOnly.value = value }
 
     /**
      * False while the vault is locked. Imports have to wait for it: the system
