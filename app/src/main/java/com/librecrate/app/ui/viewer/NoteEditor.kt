@@ -60,6 +60,7 @@ import org.commonmark.renderer.html.HtmlRenderer
 import java.io.File
 
 private enum class SaveState { Idle, Dirty, Saving, Saved, Error }
+private enum class EditorMode { Edit, Split, Preview }
 
 @Composable
 fun NoteEditor(
@@ -197,6 +198,7 @@ fun NoteEditor(
         }
     }
 
+    var mode by remember(document.id) { mutableStateOf(EditorMode.Split) }
     val (wordCount, charCount) = remember(editor.text) { counts(editor.text) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -223,49 +225,61 @@ fun NoteEditor(
                 color = if (saveState == SaveState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ModeButton("Edit", mode == EditorMode.Edit) { mode = EditorMode.Edit }
+            ModeButton("Split", mode == EditorMode.Split) { mode = EditorMode.Split }
+            ModeButton("Preview", mode == EditorMode.Preview) { mode = EditorMode.Preview }
+        }
         HorizontalDivider()
-        OutlinedTextField(
-            value = editor,
-            onValueChange = { editor = it },
-            modifier = Modifier.fillMaxWidth().weight(0.5f).padding(8.dp),
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-            ),
-        )
-        HorizontalDivider()
-        Box(modifier = Modifier.fillMaxWidth().weight(0.5f).padding(8.dp)) {
-            val html = remember(editor.text, parser, htmlRenderer) {
-                try {
-                    val node: Node = parser.parse(editor.text)
-                    htmlRenderer.render(node)
-                } catch (e: Exception) {
-                    ErrorLogger.logWarning(context, "NoteEditor", "Preview render failed", e)
-                    "<p>Preview error</p>"
-                }
-            }
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = false
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
-                        }
-                    }
-                },
-                update = { webView ->
-                    val styledHtml = """
-                        <html><head><meta name="viewport" content="width=device-width, initial-scale=1.0">
-                        <style>body { font-family: sans-serif; padding: 8px; line-height: 1.6; } img { max-width: 100%; } pre { background: #f0f0f0; padding: 8px; overflow-x: auto; } code { background: #f0f0f0; padding: 2px 4px; }</style>
-                        </head><body>$html</body></html>
-                    """.trimIndent()
-                    webView.loadDataWithBaseURL("https://librecrate.local/", styledHtml, "text/html", "UTF-8", null)
-                },
-                modifier = Modifier.fillMaxSize(),
+        if (mode != EditorMode.Preview) {
+            OutlinedTextField(
+                value = editor,
+                onValueChange = { editor = it },
+                modifier = Modifier.fillMaxWidth().weight(if (mode == EditorMode.Split) 0.5f else 1f).padding(8.dp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                ),
             )
+        }
+        if (mode == EditorMode.Split) HorizontalDivider()
+        if (mode != EditorMode.Edit) {
+            Box(modifier = Modifier.fillMaxWidth().weight(if (mode == EditorMode.Split) 0.5f else 1f).padding(8.dp)) {
+                val html = remember(editor.text, parser, htmlRenderer) {
+                    try {
+                        val node: Node = parser.parse(editor.text)
+                        htmlRenderer.render(node)
+                    } catch (e: Exception) {
+                        ErrorLogger.logWarning(context, "NoteEditor", "Preview render failed", e)
+                        "<p>Preview error</p>"
+                    }
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = false
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
+                            }
+                        }
+                    },
+                    update = { webView ->
+                        val styledHtml = """
+                            <html><head><meta name="viewport" content="width=device-width, initial-scale=1.0">
+                            <style>body { font-family: sans-serif; padding: 8px; line-height: 1.6; } img { max-width: 100%; } pre { background: #f0f0f0; padding: 8px; overflow-x: auto; } code { background: #f0f0f0; padding: 2px 4px; }</style>
+                            </head><body>$html</body></html>
+                        """.trimIndent()
+                        webView.loadDataWithBaseURL("https://librecrate.local/", styledHtml, "text/html", "UTF-8", null)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         HorizontalDivider()
         Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.Center) {
@@ -286,6 +300,16 @@ private fun SaveState.label(): String = when (this) {
     SaveState.Saving -> "Saving"
     SaveState.Saved -> "Saved"
     SaveState.Error -> "Save failed"
+}
+
+@Composable
+private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    androidx.compose.material3.TextButton(onClick = onClick) {
+        Text(
+            label,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
