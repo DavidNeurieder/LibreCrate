@@ -86,6 +86,7 @@ fun LibraryScreen(
     onSettingsClick: () -> Unit,
     onTasksClick: () -> Unit = {},
     onDailyClick: () -> Unit = {},
+    onQuickCaptureClick: () -> Unit = {},
     onNewNoteClick: () -> Unit = {},
     pendingImportUris: List<Uri> = emptyList(),
     pendingSharedText: String? = null,
@@ -312,6 +313,16 @@ fun LibraryScreen(
                         },
                         leadingIcon = {
                             Icon(Icons.Filled.Add, contentDescription = null)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Quick note") },
+                        onClick = {
+                            fabExpanded = false
+                            onQuickCaptureClick()
+                        },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)
                         },
                     )
                     DropdownMenuItem(
