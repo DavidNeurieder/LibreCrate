@@ -67,6 +67,13 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             title, author, description, text_content
         );
 
+        -- Metadata-only index. Full text lives once, in document_text_segments.
+        CREATE VIRTUAL TABLE IF NOT EXISTS documents_meta_fts USING fts5(
+            title, author, description,
+            content='documents',
+            content_rowid='rowid'
+        );
+
         CREATE TABLE IF NOT EXISTS document_text_segments (
             id INTEGER PRIMARY KEY,
             document_id TEXT NOT NULL,
@@ -107,6 +114,21 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
             VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
         END;
 
+        CREATE TRIGGER IF NOT EXISTS meta_fts_after_insert AFTER INSERT ON documents BEGIN
+            INSERT INTO documents_meta_fts(rowid, title, author, description)
+            VALUES (new.rowid, new.title, new.author, new.description);
+        END;
+        CREATE TRIGGER IF NOT EXISTS meta_fts_after_delete AFTER DELETE ON documents BEGIN
+            INSERT INTO documents_meta_fts(documents_meta_fts, rowid, title, author, description)
+            VALUES ('delete', old.rowid, old.title, old.author, old.description);
+        END;
+        CREATE TRIGGER IF NOT EXISTS meta_fts_after_update AFTER UPDATE OF title, author, description ON documents BEGIN
+            INSERT INTO documents_meta_fts(documents_meta_fts, rowid, title, author, description)
+            VALUES ('delete', old.rowid, old.title, old.author, old.description);
+            INSERT INTO documents_meta_fts(rowid, title, author, description)
+            VALUES (new.rowid, new.title, new.author, new.description);
+        END;
+
         CREATE TRIGGER IF NOT EXISTS seg_fts_after_insert AFTER INSERT ON document_text_segments BEGIN
             INSERT INTO document_segments_fts(rowid, text_content)
             VALUES (new.id, new.text_content);
@@ -131,9 +153,10 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
 ///   0 — initial
 ///   1 — add `content_hash` column
 ///   2 — document_text_segments FTS index + index status columns
+///   3 — metadata FTS index; segment text backfilled from legacy full text
 ///
 /// The version written by [`create_all_tables`].
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 /// Migrate the schema from an older version up to [`CURRENT_SCHEMA_VERSION`].
 ///
@@ -220,6 +243,73 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                     ",
                 )?;
             }
+            // v2 -> v3: add a metadata-only FTS table and make sure every
+            // legacy document has segment rows (the single stored text copy).
+            2 => {
+                let has_meta_cols = column_exists(conn, "documents", "author")?
+                    && column_exists(conn, "documents", "description")?;
+                if has_meta_cols {
+                    conn.execute_batch(
+                        "
+                        CREATE VIRTUAL TABLE IF NOT EXISTS documents_meta_fts USING fts5(
+                            title, author, description,
+                            content='documents',
+                            content_rowid='rowid'
+                        );
+                        CREATE TRIGGER IF NOT EXISTS meta_fts_after_insert AFTER INSERT ON documents BEGIN
+                            INSERT INTO documents_meta_fts(rowid, title, author, description)
+                            VALUES (new.rowid, new.title, new.author, new.description);
+                        END;
+                        CREATE TRIGGER IF NOT EXISTS meta_fts_after_delete AFTER DELETE ON documents BEGIN
+                            INSERT INTO documents_meta_fts(documents_meta_fts, rowid, title, author, description)
+                            VALUES ('delete', old.rowid, old.title, old.author, old.description);
+                        END;
+                        CREATE TRIGGER IF NOT EXISTS meta_fts_after_update AFTER UPDATE OF title, author, description ON documents BEGIN
+                            INSERT INTO documents_meta_fts(documents_meta_fts, rowid, title, author, description)
+                            VALUES ('delete', old.rowid, old.title, old.author, old.description);
+                            INSERT INTO documents_meta_fts(rowid, title, author, description)
+                            VALUES (new.rowid, new.title, new.author, new.description);
+                        END;
+                        ",
+                    )?;
+                }
+
+                if column_exists(conn, "documents", "text_content")?
+                    && column_exists(conn, "documents", "mime_type")?
+                {
+                    let rows: Vec<(String, String, String)> = {
+                        let mut stmt = conn.prepare(
+                            "SELECT d.id, d.mime_type, d.text_content
+                             FROM documents d
+                             WHERE d.text_content IS NOT NULL AND TRIM(d.text_content) != ''
+                               AND NOT EXISTS (SELECT 1 FROM document_text_segments s
+                                               WHERE s.document_id = d.id)",
+                        )?;
+                        let mapped = stmt.query_map([], |r| {
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                        })?;
+                        mapped.filter_map(|r| r.ok()).collect()
+                    };
+                    for (id, mime, text) in rows {
+                        crate::db::fts::backfill_segments_from_text_content(
+                            conn, &id, &mime, &text,
+                        )?;
+                    }
+                }
+
+                // Rebuild indexes from their source tables so rows that predate
+                // the triggers are indexed exactly once.
+                if has_meta_cols {
+                    conn.execute_batch(
+                        "INSERT INTO documents_meta_fts(documents_meta_fts) VALUES('rebuild');",
+                    )?;
+                }
+                if table_exists(conn, "document_segments_fts")? {
+                    conn.execute_batch(
+                        "INSERT INTO document_segments_fts(document_segments_fts) VALUES('rebuild');",
+                    )?;
+                }
+            }
             other => {
                 return Err(rusqlite::Error::InvalidParameterName(format!(
                     "no migration path from schema version {other} to {CURRENT_SCHEMA_VERSION}"
@@ -243,6 +333,14 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> rusqlite::Resu
         }
     }
     Ok(false)
+}
+
+fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name = ?1)",
+        [table],
+        |r| r.get(0),
+    )
 }
 
 /// Open a SQLCipher-encrypted database.
@@ -314,6 +412,12 @@ mod tests {
             .exists([])
             .unwrap();
         assert!(fts_exists);
+        let meta_fts_exists: bool = conn
+            .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='documents_meta_fts'")
+            .unwrap()
+            .exists([])
+            .unwrap();
+        assert!(meta_fts_exists);
     }
 
     #[test]
@@ -403,6 +507,64 @@ mod tests {
         // Idempotent: re-running is a no-op, not a recursion.
         migrate_schema(&conn).unwrap();
         assert_eq!(get_schema_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn test_migrate_v2_backfills_segments_and_meta_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Build a v2-shaped DB using the current table creator, then remove
+        // the v3 additions and simulate a document imported before v3.
+        create_all_tables(&conn).unwrap();
+        conn.execute_batch(
+            "
+            DROP TRIGGER meta_fts_after_insert;
+            DROP TRIGGER meta_fts_after_delete;
+            DROP TRIGGER meta_fts_after_update;
+            DROP TABLE documents_meta_fts;
+            ",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size,
+                                    page_count, author, description, imported_at, last_opened_at,
+                                    text_content)
+             VALUES ('old1', 'Old Book', 'old.epub', 'application/epub+zip', 'files/old1', 10,
+                     1, 'Jane Doe', 'A legacy book', 0, 0,
+                     'First chapter text.[SECTION=1]Second chapter text.[SECTION=2]')",
+            [],
+        )
+        .unwrap();
+        set_schema_version(&conn, 2).unwrap();
+
+        migrate_schema(&conn).unwrap();
+
+        assert_eq!(get_schema_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+        let segments: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM document_text_segments WHERE document_id = 'old1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(segments, 2, "legacy text must be split into segments");
+
+        let meta_hits: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM documents_meta_fts WHERE documents_meta_fts MATCH 'Jane'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(meta_hits, 1, "author must be indexed in metadata FTS");
+
+        let text_hits: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM document_segments_fts WHERE document_segments_fts MATCH 'chapter'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(text_hits, 2);
     }
 
     #[test]
