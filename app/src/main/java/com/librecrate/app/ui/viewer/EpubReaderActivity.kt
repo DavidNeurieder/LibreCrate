@@ -102,6 +102,7 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.util.Try
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.shared.util.mediatype.MediaType
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.DefaultPublicationParser
 import java.io.File
@@ -218,9 +219,14 @@ private fun EpubReaderHost(
                 val assetRetriever = AssetRetriever(context.contentResolver, httpClient)
                 val parser = DefaultPublicationParser(context, httpClient, assetRetriever, pdfFactory = null)
                 val opener = PublicationOpener(parser)
-                val asset = when (val result = assetRetriever.retrieve(fileToOpen)) {
+                // Provide an EPUB media-type hint: temp files may not be sniffed
+                // reliably by name alone, which surfaces as "asset retrieval failed".
+                val asset = when (val result = assetRetriever.retrieve(fileToOpen, MediaType.EPUB)) {
                     is Try.Success -> result.value
-                    is Try.Failure -> throw RuntimeException("Asset retrieval failed: ${result.value.message}")
+                    is Try.Failure -> when (val fallback = assetRetriever.retrieve(fileToOpen)) {
+                        is Try.Success -> fallback.value
+                        is Try.Failure -> throw RuntimeException("Asset retrieval failed: ${result.value.message}")
+                    }
                 }
                 when (val result = opener.open(asset, allowUserInteraction = false)) {
                     is Try.Success -> result.value
