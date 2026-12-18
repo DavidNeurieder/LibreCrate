@@ -152,6 +152,32 @@ class VaultRepository(private val context: Context) {
         if (result) refreshAll()
         result
     }
+
+    suspend fun saveNoteRevision(noteId: String, content: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            handle?.saveNoteRevision(
+                id = java.util.UUID.randomUUID().toString(),
+                noteId = noteId,
+                content = content,
+                createdAt = System.currentTimeMillis(),
+            )
+            true
+        } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "saveNoteRevision failed", e); false
+        }
+    }
+
+    suspend fun listNoteRevisions(noteId: String, limit: Int = 20): List<uniffi.vault_native.NoteRevisionRow> = withContext(Dispatchers.IO) {
+        try { handle?.listNoteRevisions(noteId, limit.toUInt()) ?: emptyList() } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "listNoteRevisions failed", e); emptyList()
+        }
+    }
+
+    suspend fun getNoteRevision(revisionId: String): uniffi.vault_native.NoteRevisionRow? = withContext(Dispatchers.IO) {
+        try { handle?.getNoteRevision(revisionId) } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "getNoteRevision failed", e); null
+        }
+    }
     suspend fun documentCount(): Int = withContext(Dispatchers.IO) {
         listDocuments().size
     }

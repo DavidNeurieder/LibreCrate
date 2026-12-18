@@ -534,6 +534,38 @@ impl DbHandle {
         Ok(crate::db::notes::list_all_tasks(conn)?)
     }
 
+    pub fn save_note_revision(
+        &self,
+        id: String,
+        note_id: String,
+        content: String,
+        created_at: i64,
+    ) -> Result<(), crate::error::Error> {
+        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        crate::db::notes::save_note_revision(conn, &id, &note_id, &content, created_at, 20)?;
+        Ok(())
+    }
+
+    pub fn list_note_revisions(
+        &self,
+        note_id: String,
+        limit: u32,
+    ) -> Result<Vec<crate::db::notes::NoteRevisionRow>, crate::error::Error> {
+        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::notes::list_note_revisions(conn, &note_id, limit as usize)?)
+    }
+
+    pub fn get_note_revision(
+        &self,
+        revision_id: String,
+    ) -> Result<Option<crate::db::notes::NoteRevisionRow>, crate::error::Error> {
+        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::notes::get_note_revision(conn, &revision_id)?)
+    }
+
     /// Toggle the completion state of the task on `line_no` of the note
     /// `id`. The note file is rewritten with the toggled checkbox and the
     /// derived note indexes are rebuilt.
