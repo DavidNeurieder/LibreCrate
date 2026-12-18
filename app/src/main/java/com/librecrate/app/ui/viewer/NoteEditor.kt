@@ -56,8 +56,10 @@ import com.librecrate.app.LibreCrateApplication
 import com.librecrate.app.data.model.Document
 import com.librecrate.app.util.ErrorLogger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -116,7 +118,9 @@ fun NoteEditor(
                 vault.exportDocumentFile(document.id)?.decodeToString() ?: ""
             }
         }
-        val draft = withContext(Dispatchers.IO) { readDraftFile(context, document.id) }
+        val draft = withContext(Dispatchers.IO) {
+            vault.getNoteDraft(document.id) ?: readDraftFile(context, document.id)
+        }
         editor = TextFieldValue(content, TextRange(content.length))
         lastSavedText = content
         loaded = true
@@ -145,7 +149,7 @@ fun NoteEditor(
             if (ok) {
                 lastSavedText = text
                 saveState = SaveState.Saved
-                withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
+                withContext(Dispatchers.IO) { deleteDraft(context, document.id) }
                 vault.saveNoteRevision(document.id, text)
             } else {
                 saveState = SaveState.Error
@@ -188,11 +192,11 @@ fun NoteEditor(
         if (!loaded) return@LaunchedEffect
         if (editor.text == lastSavedText) {
             if (saveState != SaveState.Saving) saveState = SaveState.Saved
-            withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
+            withContext(Dispatchers.IO) { deleteDraft(context, document.id) }
             return@LaunchedEffect
         }
         saveState = SaveState.Dirty
-        withContext(Dispatchers.IO) { writeDraftFile(context, document.id, editor.text) }
+        withContext(Dispatchers.IO) { saveDraft(context, document.id, editor.text) }
         saveJob?.cancel()
         saveJob = launch {
             delay(1000L)
@@ -210,7 +214,7 @@ fun NoteEditor(
             if (ok) {
                 lastSavedText = text
                 saveState = SaveState.Saved
-                withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
+                withContext(Dispatchers.IO) { deleteDraft(context, document.id) }
             } else {
                 saveState = SaveState.Error
             }
@@ -362,7 +366,7 @@ fun NoteEditor(
                             }
                             if (ok) {
                                 lastSavedText = text
-                                withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
+                                withContext(Dispatchers.IO) { deleteDraft(context, document.id) }
                             }
                         }
                         onBack()
@@ -373,7 +377,7 @@ fun NoteEditor(
                 Row {
                     TextButton(onClick = {
                         showLeaveDialog = false
-                        scope.launch { withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) } }
+                        scope.launch { withContext(Dispatchers.IO) { deleteDraft(context, document.id) } }
                         onBack()
                     }) { Text("Discard") }
                     TextButton(onClick = { showLeaveDialog = false }) { Text("Cancel") }
@@ -693,7 +697,7 @@ fun NoteEditor(
         AlertDialog(
             onDismissRequest = {
                 pendingDraft = null
-                scope.launch { withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) } }
+                scope.launch { withContext(Dispatchers.IO) { deleteDraft(context, document.id) } }
             },
             title = { Text("Recover unsaved draft?") },
             text = { Text("An unsaved draft was found for this note. Restore it?") },
@@ -706,7 +710,7 @@ fun NoteEditor(
             dismissButton = {
                 TextButton(onClick = {
                     pendingDraft = null
-                    scope.launch { withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) } }
+                    scope.launch { withContext(Dispatchers.IO) { deleteDraft(context, document.id) } }
                 }) { Text("Discard") }
             },
         )
@@ -728,14 +732,24 @@ private fun readDraftFile(context: android.content.Context, docId: String): Stri
     }
 }
 
-private fun writeDraftFile(context: android.content.Context, docId: String, text: String) {
+private fun saveDraft(context: android.content.Context, docId: String, text: String) {
+    val app = context.applicationContext as LibreCrateApplication
+    val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    coroutineScope.launch {
+        app.vaultRepository.saveNoteDraft(docId, text)
+    }
     try {
         draftFile(context, docId).writeText(text)
     } catch (_: Exception) {
     }
 }
 
-private fun deleteDraftFile(context: android.content.Context, docId: String) {
+private fun deleteDraft(context: android.content.Context, docId: String) {
+    val app = context.applicationContext as LibreCrateApplication
+    val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    coroutineScope.launch {
+        app.vaultRepository.deleteNoteDraft(docId)
+    }
     try {
         val f = draftFile(context, docId)
         if (f.exists()) f.delete()

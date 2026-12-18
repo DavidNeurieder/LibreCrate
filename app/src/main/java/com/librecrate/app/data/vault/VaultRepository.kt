@@ -178,6 +178,31 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logWarning(context, TAG, "getNoteRevision failed", e); null
         }
     }
+
+    suspend fun saveNoteDraft(noteId: String, content: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            handle?.saveNoteDraft(noteId = noteId, content = content, updatedAt = System.currentTimeMillis())
+            true
+        } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "saveNoteDraft failed", e); false
+        }
+    }
+
+    suspend fun getNoteDraft(noteId: String): String? = withContext(Dispatchers.IO) {
+        try { handle?.getNoteDraft(noteId)?.content } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "getNoteDraft failed", e); null
+        }
+    }
+
+    suspend fun deleteNoteDraft(noteId: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            handle?.deleteNoteDraft(noteId)
+            true
+        } catch (e: Exception) {
+            ErrorLogger.logWarning(context, TAG, "deleteNoteDraft failed", e); false
+        }
+    }
+
     suspend fun documentCount(): Int = withContext(Dispatchers.IO) {
         listDocuments().size
     }

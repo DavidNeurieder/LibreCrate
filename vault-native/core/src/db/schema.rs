@@ -129,6 +129,13 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_note_revisions_note
             ON note_revisions(note_id, created_at DESC);
 
+        CREATE TABLE IF NOT EXISTS note_drafts (
+            note_id TEXT NOT NULL PRIMARY KEY,
+            content TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            FOREIGN KEY (note_id) REFERENCES documents(id) ON DELETE CASCADE
+        );
+
         CREATE TRIGGER IF NOT EXISTS meta_fts_after_insert AFTER INSERT ON documents BEGIN
             INSERT INTO documents_meta_fts(rowid, title, author, description)
             VALUES (new.rowid, new.title, new.author, new.description);
@@ -173,9 +180,10 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
 ///   5 — add note_links table for wiki links/backlinks
 ///   6 — add note_tasks table for markdown checkbox tasks
 ///   7 — add note_revisions table for local revision snapshots
+///   8 — add note_drafts table for encrypted draft recovery
 ///
 /// The version written by [`create_all_tables`].
-pub const CURRENT_SCHEMA_VERSION: i64 = 7;
+pub const CURRENT_SCHEMA_VERSION: i64 = 8;
 
 /// Migrate the schema from an older version up to [`CURRENT_SCHEMA_VERSION`].
 ///
@@ -397,6 +405,19 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                     );
                     CREATE INDEX IF NOT EXISTS idx_note_revisions_note
                         ON note_revisions(note_id, created_at DESC);
+                    ",
+                )?;
+            }
+            // v7 -> v8: encrypted draft recovery (stored inside SQLCipher DB).
+            7 => {
+                conn.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS note_drafts (
+                        note_id TEXT NOT NULL PRIMARY KEY,
+                        content TEXT NOT NULL,
+                        updated_at INTEGER NOT NULL,
+                        FOREIGN KEY (note_id) REFERENCES documents(id) ON DELETE CASCADE
+                    );
                     ",
                 )?;
             }
