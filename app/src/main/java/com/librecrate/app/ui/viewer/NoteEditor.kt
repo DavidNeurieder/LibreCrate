@@ -3,6 +3,7 @@ import android.content.Intent
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -74,6 +76,7 @@ fun NoteEditor(
     document: Document,
     filePath: String,
     onOpenNote: (String) -> Unit = {},
+    onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as LibreCrateApplication
@@ -100,6 +103,9 @@ fun NoteEditor(
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
     var pendingDraft by remember(document.id) { mutableStateOf<String?>(null) }
+    var showLeaveDialog by remember(document.id) { mutableStateOf(false) }
+    val isDirty = loaded && editor.text != lastSavedText
+    BackHandler(enabled = isDirty) { showLeaveDialog = true }
 
     LaunchedEffect(document.id, filePath) {
         val content = withContext(Dispatchers.IO) {
@@ -335,7 +341,48 @@ fun NoteEditor(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    if (showLeaveDialog) {
+        AlertDialog(
+            onDismissRequest = { showLeaveDialog = false },
+            title = { Text("Unsaved changes") },
+            text = { Text("You have unsaved changes. Save before leaving?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLeaveDialog = false
+                    val text = editor.text
+                    scope.launch {
+                        if (loaded && text != lastSavedText) {
+                            val ok = withContext(Dispatchers.IO) {
+                                vault.updateDocumentContent(
+                                    id = document.id,
+                                    fileData = text.toByteArray(),
+                                    textContent = text,
+                                    description = text.take(200),
+                                )
+                            }
+                            if (ok) {
+                                lastSavedText = text
+                                withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
+                            }
+                        }
+                        onBack()
+                    }
+                }) { Text("Save and leave") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showLeaveDialog = false
+                        scope.launch { withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) } }
+                        onBack()
+                    }) { Text("Discard") }
+                    TextButton(onClick = { showLeaveDialog = false }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize().imePadding()) {
         if (!focusMode) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),

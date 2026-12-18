@@ -500,6 +500,7 @@ fun ViewerScreen(
                             document = doc,
                             filePath = file.absolutePath,
                             onOpenNote = onOpenNote,
+                            onBack = onBack,
                         )
                         DocumentType.IMAGE -> ImageViewer(file = file, document = doc)
                         DocumentType.UNKNOWN -> EmptyState(
