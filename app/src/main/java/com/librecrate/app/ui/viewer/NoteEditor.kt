@@ -94,6 +94,7 @@ fun NoteEditor(
     var committedHistory by remember { mutableStateOf<String?>(null) }
     var applyingHistory by remember { mutableStateOf(false) }
     var showFindReplace by remember(document.id) { mutableStateOf(false) }
+    var showTemplates by remember(document.id) { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
 
@@ -369,6 +370,7 @@ fun NoteEditor(
                 }
             }
             if (!focusMode) {
+                ModeButton("Tpl", showTemplates) { showTemplates = !showTemplates }
                 ModeButton("Find", showFindReplace) { showFindReplace = !showFindReplace }
                 ModeButton("Share", false) { shareNote() }
                 ModeButton("Links", showLinks) {
@@ -570,7 +572,34 @@ fun NoteEditor(
             },
         )
     }
+
+    if (showTemplates) {
+        AlertDialog(
+            onDismissRequest = { showTemplates = false },
+            title = { Text("Insert template") },
+            text = {
+                Column {
+                    NOTE_TEMPLATES.forEach { (name, content) ->
+                        TextButton(onClick = {
+                            val newText = if (editor.text.isBlank()) content else editor.text + "\n\n" + content
+                            editor = TextFieldValue(newText, TextRange(newText.length))
+                            showTemplates = false
+                        }) { Text(name) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showTemplates = false }) { Text("Cancel") } },
+        )
+    }
 }
+
+private val NOTE_TEMPLATES = listOf(
+    "Meeting notes" to "# Meeting notes\n\nDate: \nAttendees: \n\n## Agenda\n- \n\n## Notes\n\n## Action items\n- [ ] \n",
+    "Project note" to "# Project\n\n## Goal\n\n## Status\n\n## Next steps\n- [ ] \n",
+    "Daily note" to "# Daily note\n\n## Priorities\n- [ ] \n\n## Notes\n\n## Done\n- [ ] \n",
+    "Checklist" to "# Checklist\n\n- [ ] \n- [ ] \n- [ ] \n",
+)
 
 private fun SaveState.label(): String = when (this) {
     SaveState.Idle -> "Loaded"
