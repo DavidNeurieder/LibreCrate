@@ -223,6 +223,21 @@ class ViewerViewModelTest {
     }
 
     @Test
+    fun `loadDocument creates editable new note even when getDocument returns null after import`() = runTest(testDispatcher) {
+        val noteId = "123e4567-e89b-12d3-a456-426614174999"
+        coEvery { mockVault.getDocument(noteId) } returns null
+        coEvery { mockVault.importDocument(any(), any(), any(), any(), any(), any(), any()) } returns noteId
+
+        viewModel.loadDocument(noteId, isNewNote = true)
+        advanceUntilIdle()
+
+        assertNull("No error expected", viewModel.error.value)
+        assertNotNull("Document should be available for editor", viewModel.document.value)
+        assertNotNull("Decrypted file should be available for editor", viewModel.decryptedFile.value)
+        assertEquals("text/markdown", viewModel.document.value?.mimeType)
+    }
+
+    @Test
     fun `after restart EPUB document is still loadable`() = runTest(testDispatcher) {
         val content = "Persistent EPUB".toByteArray()
         val docId = "epub-restart-test"

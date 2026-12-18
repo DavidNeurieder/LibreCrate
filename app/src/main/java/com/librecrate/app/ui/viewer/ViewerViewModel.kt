@@ -51,13 +51,19 @@ class ViewerViewModel @JvmOverloads constructor(
                         )
                     }
                     if (imported != null) {
-                        doc = vault.getDocument(documentId)
-                        val emptyFile = File(app.cacheDir, "viewer_${documentId}_${doc?.fileName ?: "note.md"}")
+                        doc = vault.getDocument(documentId) ?: com.librecrate.app.data.model.Document(
+                            id = documentId,
+                            title = "New Note",
+                            fileName = "note.md",
+                            mimeType = "text/markdown",
+                        )
+                        val emptyFile = File(app.cacheDir, "viewer_${documentId}_${doc.fileName}")
+                        if (emptyFile.exists()) emptyFile.delete()
                         emptyFile.deleteOnExit()
                         emptyFile.writeText("")
                         _decryptedFile.value = emptyFile
                         _document.value = doc
-                        doc?.let { SessionStore.saveLastDocumentId(app, it.id) }
+                        SessionStore.saveLastDocumentId(app, doc.id)
                         _isLoading.value = false; return@launch
                     }
                 }
