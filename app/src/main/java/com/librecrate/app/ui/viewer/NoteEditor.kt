@@ -588,18 +588,6 @@ fun NoteEditor(
                 )
             }
         }
-        if (!focusMode) {
-            HorizontalDivider()
-            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.Center) {
-                Button(
-                    onClick = { saveNow(editor.text) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                ) { Text(if (saveState == SaveState.Saving) "Saving..." else "Save") }
-            }
-        }
     }
 
     if (showFindReplace) {
