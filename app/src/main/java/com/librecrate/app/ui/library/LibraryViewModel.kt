@@ -35,6 +35,7 @@ enum class SortOption(val label: String) {
     NAME_ASC("Name A-Z"),
     NAME_DESC("Name Z-A"),
     RECENTLY_OPENED("Recently opened"),
+    DATE_MODIFIED("Recently edited"),
     DATE_NEWEST("Newest first"),
     DATE_OLDEST("Oldest first"),
 }
@@ -48,7 +49,7 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     val searchQuery = MutableStateFlow("")
-    val selectedSort = MutableStateFlow(SortOption.RECENTLY_OPENED)
+    val selectedSort = MutableStateFlow(SortOption.DATE_MODIFIED)
     val filterType = MutableStateFlow<DocumentType?>(null)
     val favoritesOnly = MutableStateFlow(false)
     val showArchivedOnly = MutableStateFlow(false)
@@ -86,6 +87,7 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
         when (sort) {
             SortOption.NAME_ASC -> result.sortedBy { it.title.lowercase() }
             SortOption.NAME_DESC -> result.sortedByDescending { it.title.lowercase() }
+            SortOption.DATE_MODIFIED -> result.sortedByDescending { it.modifiedAt }
             SortOption.DATE_NEWEST -> result.sortedByDescending { it.importedAt }
             SortOption.DATE_OLDEST -> result.sortedBy { it.importedAt }
             SortOption.RECENTLY_OPENED -> result.sortedByDescending { it.lastOpenedAt }
