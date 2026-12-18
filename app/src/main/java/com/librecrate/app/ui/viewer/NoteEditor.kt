@@ -251,7 +251,24 @@ fun NoteEditor(
     var outgoingLinks by remember { mutableStateOf<List<NoteLinkRow>>(emptyList()) }
     var backlinks by remember { mutableStateOf<List<NoteLinkRow>>(emptyList()) }
     var noteTasks by remember { mutableStateOf<List<NoteTaskRow>>(emptyList()) }
+    var noteTitles by remember(document.id) { mutableStateOf<List<Document>>(emptyList()) }
+    val wikiQuery = remember(editor.text, editor.selection) { currentWikiQuery(editor.text, editor.selection) }
+    val wikiSuggestions = remember(wikiQuery, noteTitles, document.id) {
+        val q = wikiQuery ?: return@remember emptyList()
+        noteTitles
+            .asSequence()
+            .filter { it.id != document.id }
+            .filter { q.isBlank() || it.title.contains(q, ignoreCase = true) }
+            .take(6)
+            .toList()
+    }
     val (wordCount, charCount) = remember(editor.text) { counts(editor.text) }
+
+    LaunchedEffect(wikiQuery != null) {
+        if (wikiQuery != null && noteTitles.isEmpty()) {
+            noteTitles = withContext(Dispatchers.IO) { vault.listDocuments() }
+        }
+    }
 
     fun toggleTask(task: NoteTaskRow) {
         scope.launch {
@@ -372,6 +389,62 @@ fun NoteEditor(
                 noteTasks.forEach { task ->
                     val label = (if (task.isCompleted) "☑ " else "☐ ") + task.text
                     SimpleTextRow(label, { toggleTask(task) })
+                }
+            }
+            HorizontalDivider()
+        }
+        if (wikiQuery != null && mode != EditorMode.Preview) {
+            val q = wikiQuery
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                Text("Link to note", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                wikiSuggestions.forEach { doc ->
+                    Text(
+                        text = doc.title.ifBlank { "(untitled)" },
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { editor = editor.insertWikiSuggestion(doc.title) }
+                            .padding(vertical = 6.dp),
+                    )
+                }
+                val exact = wikiSuggestions.any { it.title.equals(q, ignoreCase = true) }
+                if (q.isNotBlank() && !exact) {
+                    Text(
+                        text = "Create \"$q\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val title = q.trim()
+                                editor = editor.insertWikiSuggestion(title)
+                                scope.launch {
+                                    val existing = withContext(Dispatchers.IO) {
+                                        vault.listDocuments().firstOrNull { it.title == title }
+                                    }
+                                    if (existing == null) {
+                                        val id = java.util.UUID.randomUUID().toString()
+                                        val content = "# $title\n"
+                                        withContext(Dispatchers.IO) {
+                                            vault.importDocument(
+                                                id = id,
+                                                title = title,
+                                                fileData = content.toByteArray(),
+                                                mimeType = "text/markdown",
+                                                author = "",
+                                                description = title,
+                                                textContent = content,
+                                            )
+                                        }
+                                        noteTitles = withContext(Dispatchers.IO) { vault.listDocuments() }
+                                    }
+                                }
+                            }
+                            .padding(vertical = 6.dp),
+                    )
+                }
+                if (wikiSuggestions.isEmpty() && q.isBlank()) {
+                    Text("Type a note title…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             HorizontalDivider()
@@ -534,6 +607,30 @@ private fun TextFieldValue.insertLinePrefix(prefix: String): TextFieldValue {
     val newText = text.substring(0, lineStart) + transformed + text.substring(end)
     val cursor = lineStart + transformed.length
     return copy(text = newText, selection = TextRange(cursor))
+}
+
+private fun currentWikiQuery(text: String, selection: TextRange): String? {
+    val cursor = selection.min.coerceIn(0, text.length)
+    if (cursor != selection.max.coerceIn(0, text.length)) return null
+    val before = text.substring(0, cursor)
+    val start = before.lastIndexOf("[[")
+    if (start == -1) return null
+    val afterStart = before.substring(start + 2)
+    if (afterStart.contains("]]") || afterStart.contains('\n')) return null
+    // avoid triggering on very long accidental text
+    if (afterStart.length > 80) return null
+    return afterStart
+}
+
+private fun TextFieldValue.insertWikiSuggestion(title: String): TextFieldValue {
+    val cursor = selection.min.coerceIn(0, text.length)
+    val before = text.substring(0, cursor)
+    val start = before.lastIndexOf("[[")
+    if (start == -1) return this
+    val replacement = "[[$title]]"
+    val newText = text.substring(0, start) + replacement + text.substring(cursor)
+    val newCursor = start + replacement.length
+    return copy(text = newText, selection = TextRange(newCursor))
 }
 
 private fun counts(content: String): Pair<Int, Int> {
