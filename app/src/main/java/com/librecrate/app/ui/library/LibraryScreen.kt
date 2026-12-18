@@ -85,8 +85,6 @@ fun LibraryScreen(
     onDocumentClickWithPage: (String, Int) -> Unit,
     onSettingsClick: () -> Unit,
     onTasksClick: () -> Unit = {},
-    onDailyClick: () -> Unit = {},
-    onQuickCaptureClick: () -> Unit = {},
     onNewNoteClick: () -> Unit = {},
     pendingImportUris: List<Uri> = emptyList(),
     pendingSharedText: String? = null,
@@ -316,30 +314,10 @@ fun LibraryScreen(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Quick note") },
-                        onClick = {
-                            fabExpanded = false
-                            onQuickCaptureClick()
-                        },
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)
-                        },
-                    )
-                    DropdownMenuItem(
                         text = { Text("New note") },
                         onClick = {
                             fabExpanded = false
                             onNewNoteClick()
-                        },
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Daily note") },
-                        onClick = {
-                            fabExpanded = false
-                            onDailyClick()
                         },
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)
