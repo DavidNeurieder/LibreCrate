@@ -23,6 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 fun TasksScreen(
     onBack: () -> Unit,
     onOpenNote: (String) -> Unit,
+    onGraphClick: () -> Unit = {},
     viewModel: TasksViewModel = viewModel(),
 ) {
     val tasks by viewModel.tasks.collectAsState()
@@ -31,7 +32,10 @@ fun TasksScreen(
     Scaffold(topBar = {
         TopAppBar(
             title = { Text("Tasks") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } }
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+            actions = {
+                TextButton(onClick = onGraphClick) { Text("Graph") }
+            }
         )
     }) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {

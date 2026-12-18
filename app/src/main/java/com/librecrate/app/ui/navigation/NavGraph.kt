@@ -30,6 +30,7 @@ object Routes {
     const val TASKS = "tasks"
     const val DAILY = "daily"
     const val QUICK_CAPTURE = "quick_capture"
+    const val GRAPH = "graph"
 
     fun viewer(documentId: String, pageNumber: Int = -1) = "viewer/$documentId?pageNumber=$pageNumber"
     fun newNote() = "viewer/${java.util.UUID.randomUUID()}?isNewNote=true"
@@ -105,12 +106,19 @@ fun LibreCrateNavGraph(
             com.librecrate.app.ui.tasks.TasksScreen(
                 onBack = { navController.popBackStack() },
                 onOpenNote = { navController.navigate(Routes.viewer(it)) },
+                onGraphClick = { navController.navigate(Routes.GRAPH) },
             )
         }
         composable(Routes.DAILY) {
             DailyScreen(
                 onBack = { navController.popBackStack() },
                 onOpenNote = { navController.navigate(Routes.viewer(it)) },
+            )
+        }
+        composable(Routes.GRAPH) {
+            com.librecrate.app.ui.graph.GraphScreen(
+                onBack = { navController.popBackStack() },
+                onOpenNote = { id -> navController.navigate(Routes.viewer(id)) },
             )
         }
         composable(Routes.QUICK_CAPTURE) {
