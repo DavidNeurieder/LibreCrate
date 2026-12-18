@@ -275,6 +275,22 @@ class ViewerViewModelTest {
     }
 
     @Test
+    fun `loadDocument uses imported id when import returns different id`() = runTest(testDispatcher) {
+        val requestedId = "123e4567-e89b-12d3-a456-426614174996"
+        val existingId = "existing-note-id"
+        val doc = Document(id = existingId, title = "New Note", fileName = "note.md", mimeType = "text/markdown")
+        coEvery { mockVault.getDocument(requestedId) } returns null
+        coEvery { mockVault.getDocument(existingId) } returns doc
+        coEvery { mockVault.importDocument(any(), any(), any(), any(), any(), any(), any()) } returns existingId
+
+        viewModel.loadDocument(requestedId, isNewNote = true)
+        advanceUntilIdle()
+
+        assertEquals(existingId, viewModel.document.value?.id)
+        assertNull(viewModel.error.value)
+    }
+
+    @Test
     fun `after restart EPUB document is still loadable`() = runTest(testDispatcher) {
         val content = "Persistent EPUB".toByteArray()
         val docId = "epub-restart-test"

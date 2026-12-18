@@ -733,9 +733,12 @@ pub fn import_document(
     // Compute content hash for deduplication
     let content_hash = hex::encode(Sha256::digest(file_data));
 
-    // Check for existing document with the same hash
-    if let Some(existing) = queries::find_document_by_hash(conn, &content_hash)? {
-        return Ok(existing.id);
+    // Check for existing document with the same hash. Skip for empty content:
+    // empty notes are intentionally distinct documents and all share one hash.
+    if !file_data.is_empty() {
+        if let Some(existing) = queries::find_document_by_hash(conn, &content_hash)? {
+            return Ok(existing.id);
+        }
     }
 
     let (stored_data, iv): (Vec<u8>, Vec<u8>) = if let Some(k) = key {
@@ -839,6 +842,69 @@ mod tests {
     use super::*;
     use crate::db::schema::create_encrypted_db;
     use std::io::Write;
+
+    #[test]
+    fn test_import_two_empty_notes_creates_separate_documents() {
+        let mk = (0..32).collect::<Vec<u8>>();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("databases/librecrate.db");
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
+
+        let id1 = import_document(&conn, tmp.path(), "note-1", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
+        let id2 = import_document(&conn, tmp.path(), "note-2", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
+
+        assert_eq!(id1, "note-1");
+        assert_eq!(id2, "note-2");
+        assert!(crate::db::queries::get_document(&conn, "note-1").unwrap().is_some());
+        assert!(crate::db::queries::get_document(&conn, "note-2").unwrap().is_some());
+    }
+
+    #[test]
+    fn test_update_new_note_content_persists() {
+        let mk = (0..32).collect::<Vec<u8>>();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("databases/librecrate.db");
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
+
+        let id = import_document(&conn, tmp.path(), "note-1", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
+        assert_eq!(id, "note-1");
+
+        let updated = update_document_content(
+            &conn,
+            tmp.path(),
+            "note-1",
+            b"# Hello\n\nSaved text",
+            Some("# Hello\n\nSaved text"),
+            Some("# Hello\n\nSaved text"),
+            Some(&mk),
+        ).unwrap();
+        assert!(updated);
+
+        let exported = export_document_file(&conn, tmp.path(), "note-1", Some(&mk)).unwrap();
+        assert_eq!(exported, b"# Hello\n\nSaved text");
+    }
+
+    #[test]
+    fn test_second_empty_note_can_be_saved_independently() {
+        let mk = (0..32).collect::<Vec<u8>>();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("databases/librecrate.db");
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
+
+        import_document(&conn, tmp.path(), "note-1", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
+        import_document(&conn, tmp.path(), "note-2", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
+
+        let ok = update_document_content(&conn, tmp.path(), "note-2", b"second note", Some("second note"), None, Some(&mk)).unwrap();
+        assert!(ok);
+
+        let note2 = export_document_file(&conn, tmp.path(), "note-2", Some(&mk)).unwrap();
+        assert_eq!(note2, b"second note");
+        let note1 = export_document_file(&conn, tmp.path(), "note-1", Some(&mk)).unwrap();
+        assert_eq!(note1, b"");
+    }
 
     #[test]
     fn test_import_export_roundtrip_with_key() {
