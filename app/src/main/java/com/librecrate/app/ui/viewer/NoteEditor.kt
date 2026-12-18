@@ -97,6 +97,7 @@ fun NoteEditor(
     var showTemplates by remember(document.id) { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
+    var pendingDraft by remember(document.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(document.id, filePath) {
         val content = withContext(Dispatchers.IO) {
@@ -107,10 +108,14 @@ fun NoteEditor(
                 vault.exportDocumentFile(document.id)?.decodeToString() ?: ""
             }
         }
+        val draft = withContext(Dispatchers.IO) { readDraftFile(context, document.id) }
         editor = TextFieldValue(content, TextRange(content.length))
         lastSavedText = content
         loaded = true
         saveState = SaveState.Idle
+        if (draft != null && draft != content && draft.isNotBlank()) {
+            pendingDraft = draft
+        }
     }
 
     fun saveNow(text: String, showSaved: Boolean = true) {
@@ -132,6 +137,7 @@ fun NoteEditor(
             if (ok) {
                 lastSavedText = text
                 saveState = SaveState.Saved
+                withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
             } else {
                 saveState = SaveState.Error
             }
@@ -173,9 +179,11 @@ fun NoteEditor(
         if (!loaded) return@LaunchedEffect
         if (editor.text == lastSavedText) {
             if (saveState != SaveState.Saving) saveState = SaveState.Saved
+            withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
             return@LaunchedEffect
         }
         saveState = SaveState.Dirty
+        withContext(Dispatchers.IO) { writeDraftFile(context, document.id, editor.text) }
         saveJob?.cancel()
         saveJob = launch {
             delay(1000L)
@@ -193,6 +201,7 @@ fun NoteEditor(
             if (ok) {
                 lastSavedText = text
                 saveState = SaveState.Saved
+                withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
             } else {
                 saveState = SaveState.Error
             }
@@ -591,6 +600,60 @@ fun NoteEditor(
             confirmButton = {},
             dismissButton = { TextButton(onClick = { showTemplates = false }) { Text("Cancel") } },
         )
+    }
+
+    val draft = pendingDraft
+    if (draft != null) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingDraft = null
+                scope.launch { withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) } }
+            },
+            title = { Text("Recover unsaved draft?") },
+            text = { Text("An unsaved draft was found for this note. Restore it?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    editor = TextFieldValue(draft, TextRange(draft.length))
+                    pendingDraft = null
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingDraft = null
+                    scope.launch { withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) } }
+                }) { Text("Discard") }
+            },
+        )
+    }
+}
+
+private fun draftFile(context: android.content.Context, docId: String): File {
+    val dir = File(context.filesDir, "note_drafts")
+    if (!dir.exists()) dir.mkdirs()
+    return File(dir, "$docId.txt")
+}
+
+private fun readDraftFile(context: android.content.Context, docId: String): String? {
+    return try {
+        val f = draftFile(context, docId)
+        if (f.exists()) f.readText() else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun writeDraftFile(context: android.content.Context, docId: String, text: String) {
+    try {
+        draftFile(context, docId).writeText(text)
+    } catch (_: Exception) {
+    }
+}
+
+private fun deleteDraftFile(context: android.content.Context, docId: String) {
+    try {
+        val f = draftFile(context, docId)
+        if (f.exists()) f.delete()
+    } catch (_: Exception) {
     }
 }
 
