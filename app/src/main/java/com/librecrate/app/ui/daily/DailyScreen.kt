@@ -30,6 +30,8 @@ fun DailyScreen(
     val noteId by viewModel.noteId.collectAsState()
     val tasks by viewModel.tasks.collectAsState()
     var jumpText by remember { mutableStateOf(date.toString()) }
+    var showTemplate by remember { mutableStateOf(false) }
+    var templateText by remember { mutableStateOf("") }
 
     Scaffold(
         topBar = {
@@ -53,8 +55,16 @@ fun DailyScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(onClick = viewModel::prevDay) { Text("<") }
-                Button(onClick = { jumpText = date.toString() }) { Text("Today") }
+                Button(onClick = {
+                    val today = LocalDate.now()
+                    jumpText = today.toString()
+                    viewModel.goTo(today)
+                }) { Text("Today") }
                 Button(onClick = viewModel::nextDay) { Text(">") }
+                TextButton(onClick = {
+                    templateText = viewModel.getDailyTemplate()
+                    showTemplate = true
+                }) { Text("Template") }
             }
             Text(
                 text = "Current date: ${date}",
@@ -109,5 +119,32 @@ fun DailyScreen(
                 }
             }
         }
+    }
+
+    if (showTemplate) {
+        AlertDialog(
+            onDismissRequest = { showTemplate = false },
+            title = { Text("Daily note template") },
+            text = {
+                Column {
+                    Text("Use {{date}} for the note date.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = templateText,
+                        onValueChange = { templateText = it },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        minLines = 6,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setDailyTemplate(templateText)
+                    showTemplate = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTemplate = false }) { Text("Cancel") }
+            },
+        )
     }
 }
