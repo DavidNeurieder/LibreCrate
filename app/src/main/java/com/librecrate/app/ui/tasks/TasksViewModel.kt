@@ -23,7 +23,10 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { refresh() }
     }
 
-    fun setFilter(filter: TaskFilter) { _filter.value = filter }
+    fun setFilter(filter: TaskFilter) {
+        _filter.value = filter
+        refresh()
+    }
 
     fun load() {
         refresh()
