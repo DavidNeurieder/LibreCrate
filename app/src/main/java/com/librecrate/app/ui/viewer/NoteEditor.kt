@@ -263,6 +263,8 @@ fun NoteEditor(
             .toList()
     }
     val (wordCount, charCount) = remember(editor.text) { counts(editor.text) }
+    var focusMode by remember(document.id) { mutableStateOf(false) }
+    var fontScale by remember(document.id) { mutableStateOf(1.0f) }
 
     LaunchedEffect(wikiQuery != null) {
         if (wikiQuery != null && noteTitles.isEmpty()) {
@@ -321,51 +323,66 @@ fun NoteEditor(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FormatToolbarButton(icon = Icons.Filled.FormatBold, contentDescription = "Bold") {
-                editor = editor.insertAround("**", "**", "bold")
+        if (!focusMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FormatToolbarButton(icon = Icons.Filled.FormatBold, contentDescription = "Bold") {
+                    editor = editor.insertAround("**", "**", "bold")
+                }
+                FormatToolbarButton(icon = Icons.Filled.FormatItalic, contentDescription = "Italic") {
+                    editor = editor.insertAround("*", "*", "italic")
+                }
+                FormatToolbarButton(icon = Icons.Filled.Title, contentDescription = "Heading") {
+                    editor = editor.insertLinePrefix("# ")
+                }
+                FormatToolbarButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet list") {
+                    editor = editor.insertLinePrefix("- ")
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "$wordCount words | $charCount chars · ${saveState.label()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (saveState == SaveState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            FormatToolbarButton(icon = Icons.Filled.FormatItalic, contentDescription = "Italic") {
-                editor = editor.insertAround("*", "*", "italic")
-            }
-            FormatToolbarButton(icon = Icons.Filled.Title, contentDescription = "Heading") {
-                editor = editor.insertLinePrefix("# ")
-            }
-            FormatToolbarButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet list") {
-                editor = editor.insertLinePrefix("- ")
-            }
-            Spacer(Modifier.weight(1f))
-            Text(
-                "$wordCount words | $charCount chars · ${saveState.label()}",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (saveState == SaveState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ModeButton("Edit", mode == EditorMode.Edit) { mode = EditorMode.Edit }
-            ModeButton("Split", mode == EditorMode.Split) { mode = EditorMode.Split }
-            ModeButton("Preview", mode == EditorMode.Preview) { mode = EditorMode.Preview }
-            ModeButton("Undo", undoStack.isNotEmpty()) { undo() }
-            ModeButton("Redo", redoStack.isNotEmpty()) { redo() }
+            if (!focusMode) {
+                ModeButton("Edit", mode == EditorMode.Edit) { mode = EditorMode.Edit }
+                ModeButton("Split", mode == EditorMode.Split) { mode = EditorMode.Split }
+                ModeButton("Preview", mode == EditorMode.Preview) { mode = EditorMode.Preview }
+                ModeButton("Undo", undoStack.isNotEmpty()) { undo() }
+                ModeButton("Redo", redoStack.isNotEmpty()) { redo() }
+            }
             Spacer(Modifier.weight(1f))
-            ModeButton("Find", showFindReplace) { showFindReplace = !showFindReplace }
-            ModeButton("Share", false) { shareNote() }
-            ModeButton("Links", showLinks) {
-                showLinks = !showLinks
-                if (showLinks) {
-                    scope.launch {
-                        outgoingLinks = vault.listNoteOutgoingLinks(document.id)
-                        backlinks = vault.listNoteBacklinks(document.id)
-                        noteTasks = vault.listNoteTasks(document.id)
+            ModeButton("A${if (fontScale >= 1.2f) "+" else ""}", fontScale != 1.0f) {
+                fontScale = when {
+                    fontScale < 1.0f -> 1.0f
+                    fontScale < 1.2f -> 1.2f
+                    fontScale < 1.4f -> 1.4f
+                    else -> 0.9f
+                }
+            }
+            if (!focusMode) {
+                ModeButton("Find", showFindReplace) { showFindReplace = !showFindReplace }
+                ModeButton("Share", false) { shareNote() }
+                ModeButton("Links", showLinks) {
+                    showLinks = !showLinks
+                    if (showLinks) {
+                        scope.launch {
+                            outgoingLinks = vault.listNoteOutgoingLinks(document.id)
+                            backlinks = vault.listNoteBacklinks(document.id)
+                            noteTasks = vault.listNoteTasks(document.id)
+                        }
                     }
                 }
             }
+            ModeButton(if (focusMode) "Exit focus" else "Focus", focusMode) { focusMode = !focusMode }
         }
         HorizontalDivider()
         if (showLinks) {
@@ -454,7 +471,11 @@ fun NoteEditor(
                 value = editor,
                 onValueChange = { editor = it },
                 modifier = Modifier.fillMaxWidth().weight(if (mode == EditorMode.Split) 0.5f else 1f).padding(8.dp),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize * fontScale,
+                    lineHeight = MaterialTheme.typography.bodyMedium.lineHeight * fontScale,
+                ),
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
                 ),
@@ -496,15 +517,17 @@ fun NoteEditor(
                 )
             }
         }
-        HorizontalDivider()
-        Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.Center) {
-            Button(
-                onClick = { saveNow(editor.text) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            ) { Text(if (saveState == SaveState.Saving) "Saving..." else "Save") }
+        if (!focusMode) {
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.Center) {
+                Button(
+                    onClick = { saveNow(editor.text) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                ) { Text(if (saveState == SaveState.Saving) "Saving..." else "Save") }
+            }
         }
     }
 
