@@ -1,9 +1,11 @@
 package com.librecrate.app.ui.tasks
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -34,24 +36,14 @@ fun TasksScreen(
     }) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
-                    selected = filter == TaskFilter.OPEN,
-                    onClick = { viewModel.setFilter(TaskFilter.OPEN) },
-                    label = { Text("Open") },
-                )
-                FilterChip(
-                    selected = filter == TaskFilter.DONE,
-                    onClick = { viewModel.setFilter(TaskFilter.DONE) },
-                    label = { Text("Done") },
-                )
-                FilterChip(
-                    selected = filter == TaskFilter.ALL,
-                    onClick = { viewModel.setFilter(TaskFilter.ALL) },
-                    label = { Text("All") },
-                )
+                FilterChip(selected = filter == TaskFilter.OPEN, onClick = { viewModel.setFilter(TaskFilter.OPEN) }, label = { Text("Open") })
+                FilterChip(selected = filter == TaskFilter.TODAY, onClick = { viewModel.setFilter(TaskFilter.TODAY) }, label = { Text("Today") })
+                FilterChip(selected = filter == TaskFilter.UPCOMING, onClick = { viewModel.setFilter(TaskFilter.UPCOMING) }, label = { Text("Upcoming") })
+                FilterChip(selected = filter == TaskFilter.DONE, onClick = { viewModel.setFilter(TaskFilter.DONE) }, label = { Text("Done") })
+                FilterChip(selected = filter == TaskFilter.ALL, onClick = { viewModel.setFilter(TaskFilter.ALL) }, label = { Text("All") })
             }
             if (tasks.isEmpty()) {
                 Box(
@@ -67,6 +59,7 @@ fun TasksScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(tasks, key = { it.noteId + ":" + it.lineNo }) { task ->
+                        val due = parseTaskDueDate(task.text)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -80,7 +73,16 @@ fun TasksScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(task.text, modifier = Modifier.weight(1f))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(stripTaskDueDate(task.text).ifBlank { task.text })
+                                if (due != null) {
+                                    Text(
+                                        text = "Due $due",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             IconButton(onClick = { viewModel.toggleTask(task) }) {
                                 Icon(
                                     imageVector = if (task.isCompleted) Icons.Filled.Close else Icons.Filled.Check,
