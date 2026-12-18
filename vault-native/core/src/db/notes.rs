@@ -149,6 +149,22 @@ mod tests {
         assert_eq!(list[0].id, "r4");
         assert_eq!(list[2].id, "r2");
     }
+
+    #[test]
+    fn save_get_delete_note_draft() {
+        let conn = Connection::open_in_memory().unwrap();
+        create_all_tables(&conn).unwrap();
+        conn.execute("INSERT INTO documents (id,title,file_name,mime_type,file_path,file_size,page_count,author,description,imported_at,last_opened_at) VALUES ('a','A','a.md','text/markdown','files/a',0,0,'','',0,0)", []).unwrap();
+        assert!(get_note_draft(&conn, "a").unwrap().is_none());
+        save_note_draft(&conn, "a", "draft text", 123).unwrap();
+        let draft = get_note_draft(&conn, "a").unwrap().unwrap();
+        assert_eq!(draft.content, "draft text");
+        save_note_draft(&conn, "a", "newer", 124).unwrap();
+        let draft = get_note_draft(&conn, "a").unwrap().unwrap();
+        assert_eq!(draft.content, "newer");
+        delete_note_draft(&conn, "a").unwrap();
+        assert!(get_note_draft(&conn, "a").unwrap().is_none());
+    }
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -320,4 +336,39 @@ pub fn get_note_revision(conn: &Connection, revision_id: &str) -> Result<Option<
         Some(row) => Ok(Some(row?)),
         None => Ok(None),
     }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NoteDraftRow {
+    pub note_id: String,
+    pub content: String,
+    pub updated_at: i64,
+}
+
+pub fn save_note_draft(conn: &Connection, note_id: &str, content: &str, updated_at: i64) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO note_drafts (note_id, content, updated_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![note_id, content, updated_at],
+    )?;
+    Ok(())
+}
+
+pub fn get_note_draft(conn: &Connection, note_id: &str) -> Result<Option<NoteDraftRow>> {
+    let mut stmt = conn.prepare("SELECT note_id, content, updated_at FROM note_drafts WHERE note_id = ?1")?;
+    let mut rows = stmt.query_map([note_id], |r| {
+        Ok(NoteDraftRow {
+            note_id: r.get(0)?,
+            content: r.get(1)?,
+            updated_at: r.get(2)?,
+        })
+    })?;
+    match rows.next() {
+        Some(row) => Ok(Some(row?)),
+        None => Ok(None),
+    }
+}
+
+pub fn delete_note_draft(conn: &Connection, note_id: &str) -> Result<()> {
+    conn.execute("DELETE FROM note_drafts WHERE note_id = ?1", [note_id])?;
+    Ok(())
 }
