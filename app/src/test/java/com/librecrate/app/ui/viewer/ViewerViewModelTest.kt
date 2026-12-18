@@ -238,6 +238,43 @@ class ViewerViewModelTest {
     }
 
     @Test
+    fun `loadDocument reports error when new note import fails`() = runTest(testDispatcher) {
+        val noteId = "123e4567-e89b-12d3-a456-426614174998"
+        coEvery { mockVault.getDocument(noteId) } returns null
+        coEvery { mockVault.importDocument(any(), any(), any(), any(), any(), any(), any()) } returns null
+
+        viewModel.loadDocument(noteId, isNewNote = true)
+        advanceUntilIdle()
+
+        assertEquals("Failed to create note", viewModel.error.value)
+        assertNull(viewModel.document.value)
+        assertNull(viewModel.decryptedFile.value)
+    }
+
+    @Test
+    fun `loadDocument creates new note as markdown`() = runTest(testDispatcher) {
+        val noteId = "123e4567-e89b-12d3-a456-426614174997"
+        val doc = Document(id = noteId, title = "New Note", fileName = "note.md", mimeType = "text/markdown")
+        coEvery { mockVault.getDocument(noteId) } returns null andThen doc
+        coEvery { mockVault.importDocument(any(), any(), any(), any(), any(), any(), any()) } returns noteId
+
+        viewModel.loadDocument(noteId, isNewNote = true)
+        advanceUntilIdle()
+
+        io.mockk.coVerify {
+            mockVault.importDocument(
+                id = noteId,
+                title = "New Note",
+                fileData = any(),
+                mimeType = "text/markdown",
+                author = "",
+                description = "",
+                textContent = "",
+            )
+        }
+    }
+
+    @Test
     fun `after restart EPUB document is still loadable`() = runTest(testDispatcher) {
         val content = "Persistent EPUB".toByteArray()
         val docId = "epub-restart-test"

@@ -120,6 +120,35 @@ mod tests {
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].source_note_id, "a");
     }
+
+    #[test]
+    fn save_list_and_get_note_revision() {
+        let conn = Connection::open_in_memory().unwrap();
+        create_all_tables(&conn).unwrap();
+        conn.execute("INSERT INTO documents (id,title,file_name,mime_type,file_path,file_size,page_count,author,description,imported_at,last_opened_at) VALUES ('a','A','a.md','text/markdown','files/a',0,0,'','',0,0)", []).unwrap();
+        save_note_revision(&conn, "r1", "a", "hello", 1000, 20).unwrap();
+        save_note_revision(&conn, "r2", "a", "hello world", 2000, 20).unwrap();
+        let list = list_note_revisions(&conn, "a", 10).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, "r2");
+        assert_eq!(list[0].content, "hello world");
+        let got = get_note_revision(&conn, "r1").unwrap().unwrap();
+        assert_eq!(got.content, "hello");
+    }
+
+    #[test]
+    fn save_note_revision_prunes_old_entries() {
+        let conn = Connection::open_in_memory().unwrap();
+        create_all_tables(&conn).unwrap();
+        conn.execute("INSERT INTO documents (id,title,file_name,mime_type,file_path,file_size,page_count,author,description,imported_at,last_opened_at) VALUES ('a','A','a.md','text/markdown','files/a',0,0,'','',0,0)", []).unwrap();
+        for i in 0..5 {
+            save_note_revision(&conn, &format!("r{i}"), "a", &format!("v{i}"), i as i64, 3).unwrap();
+        }
+        let list = list_note_revisions(&conn, "a", 10).unwrap();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].id, "r4");
+        assert_eq!(list[2].id, "r2");
+    }
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

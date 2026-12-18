@@ -66,6 +66,9 @@ class ViewerViewModel @JvmOverloads constructor(
                         SessionStore.saveLastDocumentId(app, doc.id)
                         _isLoading.value = false; return@launch
                     }
+                    ErrorLogger.logWarning(app, TAG, "Failed to create new note for id=$documentId")
+                    _error.value = "Failed to create note"
+                    _isLoading.value = false; return@launch
                 }
                 ErrorLogger.logWarning(app, TAG, "Document not found for id=$documentId")
                 SessionStore.clearLastDocumentId(app)
