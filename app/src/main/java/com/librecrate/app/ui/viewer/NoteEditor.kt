@@ -95,6 +95,8 @@ fun NoteEditor(
     var applyingHistory by remember { mutableStateOf(false) }
     var showFindReplace by remember(document.id) { mutableStateOf(false) }
     var showTemplates by remember(document.id) { mutableStateOf(false) }
+    var showHistory by remember(document.id) { mutableStateOf(false) }
+    var revisions by remember { mutableStateOf<List<uniffi.vault_native.NoteRevisionRow>>(emptyList()) }
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
     var pendingDraft by remember(document.id) { mutableStateOf<String?>(null) }
@@ -138,6 +140,7 @@ fun NoteEditor(
                 lastSavedText = text
                 saveState = SaveState.Saved
                 withContext(Dispatchers.IO) { deleteDraftFile(context, document.id) }
+                vault.saveNoteRevision(document.id, text)
             } else {
                 saveState = SaveState.Error
             }
@@ -380,6 +383,12 @@ fun NoteEditor(
             }
             if (!focusMode) {
                 ModeButton("Tpl", showTemplates) { showTemplates = !showTemplates }
+                ModeButton("Hist", showHistory) {
+                    showHistory = !showHistory
+                    if (showHistory) {
+                        scope.launch { revisions = vault.listNoteRevisions(document.id) }
+                    }
+                }
                 ModeButton("Find", showFindReplace) { showFindReplace = !showFindReplace }
                 ModeButton("Share", false) { shareNote() }
                 ModeButton("Links", showLinks) {
@@ -599,6 +608,36 @@ fun NoteEditor(
             },
             confirmButton = {},
             dismissButton = { TextButton(onClick = { showTemplates = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showHistory) {
+        AlertDialog(
+            onDismissRequest = { showHistory = false },
+            title = { Text("Revision history") },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        scope.launch {
+                            vault.saveNoteRevision(document.id, editor.text)
+                            revisions = vault.listNoteRevisions(document.id)
+                        }
+                    }) { Text("Save snapshot now") }
+                    if (revisions.isEmpty()) {
+                        Text("No snapshots yet.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        revisions.forEach { rev ->
+                            val whenText = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(rev.createdAt))
+                            TextButton(onClick = {
+                                editor = TextFieldValue(rev.content, TextRange(rev.content.length))
+                                showHistory = false
+                            }) { Text(whenText) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showHistory = false }) { Text("Close") } },
         )
     }
 

@@ -221,3 +221,74 @@ pub fn list_open_tasks(conn: &Connection) -> Result<Vec<NoteTaskRow>> {
     })?.filter_map(|r| r.ok()).collect();
     Ok(rows)
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoteRevisionRow {
+    pub id: String,
+    pub note_id: String,
+    pub content: String,
+    pub created_at: i64,
+}
+
+pub fn save_note_revision(
+    conn: &Connection,
+    id: &str,
+    note_id: &str,
+    content: &str,
+    created_at: i64,
+    max_keep: usize,
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO note_revisions (id, note_id, content, created_at) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![id, note_id, content, created_at],
+    )?;
+    // Prune old revisions beyond max_keep.
+    let mut stmt = conn.prepare(
+        "SELECT id FROM note_revisions WHERE note_id = ?1 ORDER BY created_at DESC, id DESC",
+    )?;
+    let ids: Vec<String> = stmt
+        .query_map([note_id], |r| r.get(0))?
+        .filter_map(|r| r.ok())
+        .collect();
+    for old_id in ids.into_iter().skip(max_keep.max(1)) {
+        conn.execute("DELETE FROM note_revisions WHERE id = ?1", [old_id])?;
+    }
+    Ok(())
+}
+
+pub fn list_note_revisions(conn: &Connection, note_id: &str, limit: usize) -> Result<Vec<NoteRevisionRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, note_id, content, created_at
+         FROM note_revisions
+         WHERE note_id = ?1
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![note_id, limit as i64], |r| {
+        Ok(NoteRevisionRow {
+            id: r.get(0)?,
+            note_id: r.get(1)?,
+            content: r.get(2)?,
+            created_at: r.get(3)?,
+        })
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn get_note_revision(conn: &Connection, revision_id: &str) -> Result<Option<NoteRevisionRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, note_id, content, created_at FROM note_revisions WHERE id = ?1",
+    )?;
+    let mut rows = stmt.query_map([revision_id], |r| {
+        Ok(NoteRevisionRow {
+            id: r.get(0)?,
+            note_id: r.get(1)?,
+            content: r.get(2)?,
+            created_at: r.get(3)?,
+        })
+    })?;
+    match rows.next() {
+        Some(row) => Ok(Some(row?)),
+        None => Ok(None),
+    }
+}

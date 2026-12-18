@@ -108,6 +108,27 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_note_links_source ON note_links(source_note_id);
         CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_note_id);
 
+        CREATE TABLE IF NOT EXISTS note_tasks (
+            note_id TEXT NOT NULL,
+            line_no INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            is_completed INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (note_id, line_no),
+            FOREIGN KEY (note_id) REFERENCES documents(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_note_tasks_note ON note_tasks(note_id);
+        CREATE INDEX IF NOT EXISTS idx_note_tasks_done ON note_tasks(is_completed);
+
+        CREATE TABLE IF NOT EXISTS note_revisions (
+            id TEXT NOT NULL PRIMARY KEY,
+            note_id TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (note_id) REFERENCES documents(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_note_revisions_note
+            ON note_revisions(note_id, created_at DESC);
+
         CREATE TRIGGER IF NOT EXISTS meta_fts_after_insert AFTER INSERT ON documents BEGIN
             INSERT INTO documents_meta_fts(rowid, title, author, description)
             VALUES (new.rowid, new.title, new.author, new.description);
@@ -151,9 +172,10 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
 ///   4 — add `is_archived` to documents
 ///   5 — add note_links table for wiki links/backlinks
 ///   6 — add note_tasks table for markdown checkbox tasks
+///   7 — add note_revisions table for local revision snapshots
 ///
 /// The version written by [`create_all_tables`].
-pub const CURRENT_SCHEMA_VERSION: i64 = 6;
+pub const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 /// Migrate the schema from an older version up to [`CURRENT_SCHEMA_VERSION`].
 ///
@@ -359,6 +381,22 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                     );
                     CREATE INDEX IF NOT EXISTS idx_note_tasks_note ON note_tasks(note_id);
                     CREATE INDEX IF NOT EXISTS idx_note_tasks_done ON note_tasks(is_completed);
+                    ",
+                )?;
+            }
+            // v6 -> v7: local note revision snapshots.
+            6 => {
+                conn.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS note_revisions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        note_id TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        created_at INTEGER NOT NULL,
+                        FOREIGN KEY (note_id) REFERENCES documents(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_note_revisions_note
+                        ON note_revisions(note_id, created_at DESC);
                     ",
                 )?;
             }
