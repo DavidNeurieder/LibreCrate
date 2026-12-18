@@ -404,6 +404,14 @@ fun NoteEditor(
                 FormatToolbarButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet list") {
                     editor = editor.insertLinePrefix("- ")
                 }
+                ModeButton("A${if (fontScale >= 1.2f) "+" else ""}", fontScale != 1.0f) {
+                    fontScale = when {
+                        fontScale < 1.0f -> 1.0f
+                        fontScale < 1.2f -> 1.2f
+                        fontScale < 1.4f -> 1.4f
+                        else -> 0.9f
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 Text(
                     "$wordCount words | $charCount chars · ${saveState.label()}",
@@ -420,18 +428,8 @@ fun NoteEditor(
                 ModeButton("Edit", mode == EditorMode.Edit) { mode = EditorMode.Edit }
                 ModeButton("Split", mode == EditorMode.Split) { mode = EditorMode.Split }
                 ModeButton("Preview", mode == EditorMode.Preview) { mode = EditorMode.Preview }
-                ModeButton("Undo", undoStack.isNotEmpty()) { undo() }
-                ModeButton("Redo", redoStack.isNotEmpty()) { redo() }
             }
             Spacer(Modifier.weight(1f))
-            ModeButton("A${if (fontScale >= 1.2f) "+" else ""}", fontScale != 1.0f) {
-                fontScale = when {
-                    fontScale < 1.0f -> 1.0f
-                    fontScale < 1.2f -> 1.2f
-                    fontScale < 1.4f -> 1.4f
-                    else -> 0.9f
-                }
-            }
             if (!focusMode) {
                 ModeButton("Tpl", showTemplates) { showTemplates = !showTemplates }
                 ModeButton("Hist", showHistory) {
