@@ -78,6 +78,7 @@ fun LibreCrateNavGraph(
                 },
                 onSettingsClick = { navController.navigate(Routes.SETTINGS) },
                 onTasksClick = { navController.navigate(Routes.TASKS) },
+                onDailyClick = { navController.navigate(Routes.DAILY) },
                 onNewNoteClick = {
                     navController.navigate(Routes.newNote())
                 },

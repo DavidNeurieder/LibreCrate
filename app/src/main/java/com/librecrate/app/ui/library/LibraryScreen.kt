@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Archive
@@ -85,6 +86,7 @@ fun LibraryScreen(
     onDocumentClickWithPage: (String, Int) -> Unit,
     onSettingsClick: () -> Unit,
     onTasksClick: () -> Unit = {},
+    onDailyClick: () -> Unit = {},
     onNewNoteClick: () -> Unit = {},
     pendingImportUris: List<Uri> = emptyList(),
     pendingSharedText: String? = null,
@@ -206,6 +208,12 @@ fun LibraryScreen(
                             Icon(
                                 imageVector = Icons.Filled.Search,
                                 contentDescription = "Search",
+                            )
+                        }
+                        IconButton(onClick = onDailyClick) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarToday,
+                                contentDescription = "Daily note",
                             )
                         }
                         IconButton(onClick = onSettingsClick) {
