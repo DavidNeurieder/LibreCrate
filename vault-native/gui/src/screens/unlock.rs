@@ -1,6 +1,6 @@
 use iced::{
     widget::{button, column, container, text},
-    Element, Task, Length,
+    Element, Length, Task,
 };
 use std::sync::Arc;
 
@@ -81,9 +81,7 @@ impl State {
                         Ok(vault) => {
                             crate::app::Message::Navigate(Navigation::Library(Arc::new(vault)))
                         }
-                        Err(e) => {
-                            crate::app::Message::Unlock(Message::VaultOpened(Err(e)))
-                        }
+                        Err(e) => crate::app::Message::Unlock(Message::VaultOpened(Err(e))),
                     },
                 )
             }
@@ -119,7 +117,9 @@ impl State {
                         Some(Message::Submit),
                     ),
                     if let Some(ref err) = self.error {
-                        text(err).color(iced::Color::from_rgb(1.0, 0.3, 0.3)).size(13)
+                        text(err)
+                            .color(iced::Color::from_rgb(1.0, 0.3, 0.3))
+                            .size(13)
                     } else {
                         text("")
                     },
@@ -237,7 +237,9 @@ mod tests {
         state.vault_exists = false;
         let mut ui = iced_test::simulator(state.view());
         assert!(ui.find("LibreCrate").is_ok());
-        assert!(ui.find("No vault found. Create one to get started.").is_ok());
+        assert!(ui
+            .find("No vault found. Create one to get started.")
+            .is_ok());
         assert!(ui.find("Create New Vault").is_ok());
     }
 
@@ -275,7 +277,9 @@ mod tests {
         state.vault_exists = true;
         let mut ui = iced_test::simulator(state.view());
         ui.click("Master password").unwrap();
-        ui.tap_key(iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter));
+        ui.tap_key(iced::keyboard::Key::Named(
+            iced::keyboard::key::Named::Enter,
+        ));
         let msgs: Vec<Message> = ui.into_messages().collect();
         assert!(msgs.contains(&Message::Submit));
     }

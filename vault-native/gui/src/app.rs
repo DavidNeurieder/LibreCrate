@@ -74,24 +74,16 @@ pub fn boot() -> (App, Task<Message>) {
         .unwrap_or(false);
 
     // Request the X11 window XID after the window is created
-    let xid_task = iced::window::latest().then(|maybe_id| {
-        match maybe_id {
-            Some(id) => iced::window::run(id, |window| {
-                match window.window_handle().ok() {
-                    Some(handle) => match handle.as_raw() {
-                        iced::window::raw_window_handle::RawWindowHandle::Xlib(h) => {
-                            Some(h.window as u32)
-                        }
-                        iced::window::raw_window_handle::RawWindowHandle::Xcb(h) => {
-                            Some(h.window.get())
-                        }
-                        _ => None,
-                    },
-                    None => None,
-                }
-            }),
-            None => Task::done(None),
-        }
+    let xid_task = iced::window::latest().then(|maybe_id| match maybe_id {
+        Some(id) => iced::window::run(id, |window| match window.window_handle().ok() {
+            Some(handle) => match handle.as_raw() {
+                iced::window::raw_window_handle::RawWindowHandle::Xlib(h) => Some(h.window as u32),
+                iced::window::raw_window_handle::RawWindowHandle::Xcb(h) => Some(h.window.get()),
+                _ => None,
+            },
+            None => None,
+        }),
+        None => Task::done(None),
     });
 
     if vault_exists {
@@ -197,7 +189,10 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
                                 }
                                 Ok(count)
                             } else {
-                                vault.import_file(&path).map(|_| 1).map_err(|e| e.to_string())
+                                vault
+                                    .import_file(&path)
+                                    .map(|_| 1)
+                                    .map_err(|e| e.to_string())
                             }
                         })
                         .await
@@ -259,7 +254,8 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
         Navigation::OpenViewerAt(doc, vault, page) => {
             if let Some(cached) = app.viewer_cache.iter().position(|c| c.doc_id == doc.id) {
                 let cached = app.viewer_cache.remove(cached).expect("just located");
-                let (state, task) = screens::viewer::State::from_cached_at(doc, vault, cached, Some(page));
+                let (state, task) =
+                    screens::viewer::State::from_cached_at(doc, vault, cached, Some(page));
                 app.screen = Screen::Viewer(state);
                 task
             } else {
@@ -443,9 +439,7 @@ mod tests {
         })
     }
 
-    fn named(
-        named: iced::keyboard::key::Named,
-    ) -> iced::Event {
+    fn named(named: iced::keyboard::key::Named) -> iced::Event {
         key_event(
             iced::keyboard::Key::Named(named),
             iced::keyboard::key::Code::KeyA,
@@ -488,11 +482,7 @@ mod tests {
             Some(Message::Viewer(screens::viewer::Message::ZoomIn))
         ));
 
-        let numpad_plus = key_event(
-            key::Key::Character("+".into()),
-            key::Code::NumpadAdd,
-            ctrl,
-        );
+        let numpad_plus = key_event(key::Key::Character("+".into()), key::Code::NumpadAdd, ctrl);
         assert!(matches!(
             viewer_keyboard_handler(numpad_plus, iced::event::Status::Ignored, wid()),
             Some(Message::Viewer(screens::viewer::Message::ZoomIn))
@@ -575,11 +565,19 @@ mod tests {
             Some(Message::Viewer(screens::viewer::Message::ScrollBy(d))) if d == -VIEWER_SCROLL_STEP
         ));
         assert!(matches!(
-            viewer_keyboard_handler(named(key::Named::PageDown), iced::event::Status::Ignored, wid()),
+            viewer_keyboard_handler(
+                named(key::Named::PageDown),
+                iced::event::Status::Ignored,
+                wid()
+            ),
             Some(Message::Viewer(screens::viewer::Message::ScrollPage(1)))
         ));
         assert!(matches!(
-            viewer_keyboard_handler(named(key::Named::PageUp), iced::event::Status::Ignored, wid()),
+            viewer_keyboard_handler(
+                named(key::Named::PageUp),
+                iced::event::Status::Ignored,
+                wid()
+            ),
             Some(Message::Viewer(screens::viewer::Message::ScrollPage(-1)))
         ));
     }

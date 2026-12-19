@@ -22,7 +22,14 @@ pub fn parse_wiki_links(text: &str) -> Vec<(String, String)> {
         if target.is_empty() {
             continue;
         }
-        out.push((target.to_string(), if label.is_empty() { target.to_string() } else { label.to_string() }));
+        out.push((
+            target.to_string(),
+            if label.is_empty() {
+                target.to_string()
+            } else {
+                label.to_string()
+            },
+        ));
     }
     out.sort();
     out.dedup();
@@ -30,7 +37,10 @@ pub fn parse_wiki_links(text: &str) -> Vec<(String, String)> {
 }
 
 pub fn rebuild_note_links(conn: &Connection, source_note_id: &str, text: &str) -> Result<usize> {
-    conn.execute("DELETE FROM note_links WHERE source_note_id = ?1", params![source_note_id])?;
+    conn.execute(
+        "DELETE FROM note_links WHERE source_note_id = ?1",
+        params![source_note_id],
+    )?;
     let links = parse_wiki_links(text);
     let mut count = 0usize;
     for (target_title, link_text) in &links {
@@ -61,9 +71,17 @@ pub fn list_backlinks(conn: &Connection, note_id: &str) -> Result<Vec<NoteLinkRo
         "SELECT source_note_id, target_note_id, target_title, link_text
          FROM note_links WHERE target_note_id = ?1 ORDER BY source_note_id",
     )?;
-    let rows = stmt.query_map(params![note_id], |r| {
-        Ok(NoteLinkRow { source_note_id: r.get(0)?, target_note_id: r.get(1)?, target_title: r.get(2)?, link_text: r.get(3)? })
-    })?.filter_map(|r| r.ok()).collect();
+    let rows = stmt
+        .query_map(params![note_id], |r| {
+            Ok(NoteLinkRow {
+                source_note_id: r.get(0)?,
+                target_note_id: r.get(1)?,
+                target_title: r.get(2)?,
+                link_text: r.get(3)?,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
     Ok(rows)
 }
 
@@ -72,9 +90,17 @@ pub fn list_outgoing_links(conn: &Connection, note_id: &str) -> Result<Vec<NoteL
         "SELECT source_note_id, target_note_id, target_title, link_text
          FROM note_links WHERE source_note_id = ?1 ORDER BY target_title",
     )?;
-    let rows = stmt.query_map(params![note_id], |r| {
-        Ok(NoteLinkRow { source_note_id: r.get(0)?, target_note_id: r.get(1)?, target_title: r.get(2)?, link_text: r.get(3)? })
-    })?.filter_map(|r| r.ok()).collect();
+    let rows = stmt
+        .query_map(params![note_id], |r| {
+            Ok(NoteLinkRow {
+                source_note_id: r.get(0)?,
+                target_note_id: r.get(1)?,
+                target_title: r.get(2)?,
+                link_text: r.get(3)?,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
     Ok(rows)
 }
 
@@ -86,7 +112,13 @@ mod tests {
     #[test]
     fn parse_links_basic() {
         let links = parse_wiki_links("see [[Roadmap]] and [[Daily|today]]");
-        assert_eq!(links, vec![("Daily".into(), "today".into()), ("Roadmap".into(), "Roadmap".into())]);
+        assert_eq!(
+            links,
+            vec![
+                ("Daily".into(), "today".into()),
+                ("Roadmap".into(), "Roadmap".into())
+            ]
+        );
     }
 
     #[test]
@@ -142,7 +174,8 @@ mod tests {
         create_all_tables(&conn).unwrap();
         conn.execute("INSERT INTO documents (id,title,file_name,mime_type,file_path,file_size,page_count,author,description,imported_at,last_opened_at) VALUES ('a','A','a.md','text/markdown','files/a',0,0,'','',0,0)", []).unwrap();
         for i in 0..5 {
-            save_note_revision(&conn, &format!("r{i}"), "a", &format!("v{i}"), i as i64, 3).unwrap();
+            save_note_revision(&conn, &format!("r{i}"), "a", &format!("v{i}"), i as i64, 3)
+                .unwrap();
         }
         let list = list_note_revisions(&conn, "a", 10).unwrap();
         assert_eq!(list.len(), 3);
@@ -197,7 +230,10 @@ pub fn parse_tasks(text: &str) -> Vec<(i32, bool, String)> {
 }
 
 pub fn rebuild_note_tasks(conn: &Connection, note_id: &str, text: &str) -> Result<usize> {
-    conn.execute("DELETE FROM note_tasks WHERE note_id = ?1", params![note_id])?;
+    conn.execute(
+        "DELETE FROM note_tasks WHERE note_id = ?1",
+        params![note_id],
+    )?;
     let mut count = 0usize;
     for (line_no, done, task_text) in parse_tasks(text) {
         conn.execute(
@@ -211,9 +247,17 @@ pub fn rebuild_note_tasks(conn: &Connection, note_id: &str, text: &str) -> Resul
 
 pub fn list_note_tasks(conn: &Connection, note_id: &str) -> Result<Vec<NoteTaskRow>> {
     let mut stmt = conn.prepare("SELECT note_id, line_no, text, is_completed FROM note_tasks WHERE note_id = ?1 ORDER BY line_no")?;
-    let rows = stmt.query_map(params![note_id], |r| {
-        Ok(NoteTaskRow { note_id: r.get(0)?, line_no: r.get(1)?, text: r.get(2)?, is_completed: r.get::<_, i32>(3)? != 0 })
-    })?.filter_map(|r| r.ok()).collect();
+    let rows = stmt
+        .query_map(params![note_id], |r| {
+            Ok(NoteTaskRow {
+                note_id: r.get(0)?,
+                line_no: r.get(1)?,
+                text: r.get(2)?,
+                is_completed: r.get::<_, i32>(3)? != 0,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
     Ok(rows)
 }
 
@@ -235,7 +279,9 @@ pub fn toggle_task_in_text(text: &str, line_no: i32) -> Option<String> {
     };
     lines[idx] = format!("{}{}", prefix, new_trimmed);
     let mut out = lines.join("\n");
-    if text.ends_with('\n') { out.push('\n'); }
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
     Some(out)
 }
 
@@ -247,9 +293,17 @@ pub fn list_all_tasks(conn: &Connection) -> Result<Vec<NoteTaskRow>> {
          WHERE d.is_archived = 0
          ORDER BY d.modified_at DESC, t.line_no ASC",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok(NoteTaskRow { note_id: r.get(0)?, line_no: r.get(1)?, text: r.get(2)?, is_completed: r.get::<_, i32>(3)? != 0 })
-    })?.filter_map(|r| r.ok()).collect();
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(NoteTaskRow {
+                note_id: r.get(0)?,
+                line_no: r.get(1)?,
+                text: r.get(2)?,
+                is_completed: r.get::<_, i32>(3)? != 0,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
     Ok(rows)
 }
 
@@ -261,9 +315,17 @@ pub fn list_open_tasks(conn: &Connection) -> Result<Vec<NoteTaskRow>> {
          WHERE t.is_completed = 0 AND d.is_archived = 0
          ORDER BY d.modified_at DESC, t.line_no ASC",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok(NoteTaskRow { note_id: r.get(0)?, line_no: r.get(1)?, text: r.get(2)?, is_completed: r.get::<_, i32>(3)? != 0 })
-    })?.filter_map(|r| r.ok()).collect();
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(NoteTaskRow {
+                note_id: r.get(0)?,
+                line_no: r.get(1)?,
+                text: r.get(2)?,
+                is_completed: r.get::<_, i32>(3)? != 0,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
     Ok(rows)
 }
 
@@ -301,7 +363,11 @@ pub fn save_note_revision(
     Ok(())
 }
 
-pub fn list_note_revisions(conn: &Connection, note_id: &str, limit: usize) -> Result<Vec<NoteRevisionRow>> {
+pub fn list_note_revisions(
+    conn: &Connection,
+    note_id: &str,
+    limit: usize,
+) -> Result<Vec<NoteRevisionRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, note_id, content, created_at
          FROM note_revisions
@@ -317,13 +383,12 @@ pub fn list_note_revisions(conn: &Connection, note_id: &str, limit: usize) -> Re
             created_at: r.get(3)?,
         })
     })?;
-    rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    rows.collect()
 }
 
 pub fn get_note_revision(conn: &Connection, revision_id: &str) -> Result<Option<NoteRevisionRow>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, note_id, content, created_at FROM note_revisions WHERE id = ?1",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT id, note_id, content, created_at FROM note_revisions WHERE id = ?1")?;
     let mut rows = stmt.query_map([revision_id], |r| {
         Ok(NoteRevisionRow {
             id: r.get(0)?,
@@ -345,7 +410,12 @@ pub struct NoteDraftRow {
     pub updated_at: i64,
 }
 
-pub fn save_note_draft(conn: &Connection, note_id: &str, content: &str, updated_at: i64) -> Result<()> {
+pub fn save_note_draft(
+    conn: &Connection,
+    note_id: &str,
+    content: &str,
+    updated_at: i64,
+) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO note_drafts (note_id, content, updated_at) VALUES (?1, ?2, ?3)",
         rusqlite::params![note_id, content, updated_at],
@@ -354,7 +424,8 @@ pub fn save_note_draft(conn: &Connection, note_id: &str, content: &str, updated_
 }
 
 pub fn get_note_draft(conn: &Connection, note_id: &str) -> Result<Option<NoteDraftRow>> {
-    let mut stmt = conn.prepare("SELECT note_id, content, updated_at FROM note_drafts WHERE note_id = ?1")?;
+    let mut stmt =
+        conn.prepare("SELECT note_id, content, updated_at FROM note_drafts WHERE note_id = ?1")?;
     let mut rows = stmt.query_map([note_id], |r| {
         Ok(NoteDraftRow {
             note_id: r.get(0)?,

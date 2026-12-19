@@ -90,10 +90,7 @@ impl Vault {
         )?;
 
         let db_path = db_dir.join("librecrate.db");
-        let db = DbHandle::create_encrypted(
-            db_path.to_str().unwrap().to_string(),
-            master_key,
-        )?;
+        let db = DbHandle::create_encrypted(db_path.to_str().unwrap().to_string(), master_key)?;
 
         Ok(Self {
             db: Arc::new(db),
@@ -105,11 +102,10 @@ impl Vault {
         Ok(self.db.list_documents()?)
     }
 
-    pub fn search_with_all_matches(
-        &self,
-        query: &str,
-    ) -> Result<Vec<MultiMatchResult>> {
-        Ok(self.db.search_documents_with_all_matches(query.to_string())?)
+    pub fn search_with_all_matches(&self, query: &str) -> Result<Vec<MultiMatchResult>> {
+        Ok(self
+            .db
+            .search_documents_with_all_matches(query.to_string())?)
     }
 
     pub fn search_library_hits(
@@ -128,11 +124,10 @@ impl Vault {
     }
 
     pub fn open_document(&self, doc: &DocumentRow) -> Result<()> {
-        let data = self.db.export_document_file(
-            self.base_dir.to_string_lossy().to_string(),
-            doc.id.clone(),
-        )?
-        .ok_or_else(|| anyhow::anyhow!("File data not found for {}", doc.id))?;
+        let data = self
+            .db
+            .export_document_file(self.base_dir.to_string_lossy().to_string(), doc.id.clone())?
+            .ok_or_else(|| anyhow::anyhow!("File data not found for {}", doc.id))?;
 
         let tmp_dir = tempfile::TempDir::new()?;
         let tmp_path = tmp_dir.path().join(&doc.file_name);
@@ -149,15 +144,14 @@ impl Vault {
     }
 
     pub fn delete_document(&self, id: &str) -> Result<()> {
-        self.db.delete_document_full(
-            self.base_dir.to_string_lossy().to_string(),
-            id.to_string(),
-        )?;
+        self.db
+            .delete_document_full(self.base_dir.to_string_lossy().to_string(), id.to_string())?;
         Ok(())
     }
 
     pub fn rename_document(&self, id: &str, new_title: &str) -> Result<()> {
-        self.db.update_document_title(id.to_string(), new_title.to_string())?;
+        self.db
+            .update_document_title(id.to_string(), new_title.to_string())?;
         Ok(())
     }
 
@@ -179,7 +173,9 @@ impl Vault {
             .first_or_octet_stream()
             .to_string();
         if mime == "application/octet-stream"
-            && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fb2"))
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("fb2"))
         {
             mime = "application/x-fictionbook+xml".to_string();
         }
@@ -444,7 +440,10 @@ pub(crate) mod tests {
             "background extraction never indexed both documents"
         );
 
-        let results = tv.vault.search_with_all_matches("LibreCrateMiniEpub").unwrap();
+        let results = tv
+            .vault
+            .search_with_all_matches("LibreCrateMiniEpub")
+            .unwrap();
         assert_eq!(
             results.len(),
             2,
@@ -461,18 +460,21 @@ pub(crate) mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let _file_data = b"hello world".to_vec();
 
-        vault.db.add_document_full(
-            DocumentRow {
-                id: id.clone(),
-                title: "test.txt".into(),
-                file_name: "test.txt".into(),
-                mime_type: "text/plain".into(),
-                file_path: format!("files/{id}"),
-                file_size: 10,
-                ..Default::default()
-            },
-            Some("content".to_string()),
-        ).unwrap();
+        vault
+            .db
+            .add_document_full(
+                DocumentRow {
+                    id: id.clone(),
+                    title: "test.txt".into(),
+                    file_name: "test.txt".into(),
+                    mime_type: "text/plain".into(),
+                    file_path: format!("files/{id}"),
+                    file_size: 10,
+                    ..Default::default()
+                },
+                Some("content".to_string()),
+            )
+            .unwrap();
 
         let docs = vault.list_documents().unwrap();
         assert_eq!(docs.len(), 1);
@@ -489,7 +491,8 @@ pub(crate) mod tests {
         let db = vault_native::ffi::DbHandle::create_encrypted(
             db_path.to_str().unwrap().to_string(),
             mk,
-        ).unwrap();
+        )
+        .unwrap();
 
         let id = uuid::Uuid::new_v4().to_string();
         db.add_document_full(
@@ -503,7 +506,8 @@ pub(crate) mod tests {
                 ..Default::default()
             },
             Some("hello".to_string()),
-        ).unwrap();
+        )
+        .unwrap();
 
         let docs = db.list_documents().unwrap();
         assert_eq!(docs.len(), 1);
@@ -585,7 +589,11 @@ pub(crate) mod tests {
             .unwrap();
         assert!(imported.db_file.is_some(), "backup must contain db");
         assert_eq!(imported.files.len(), 1, "backup must contain 1 file");
-        assert_eq!(imported.keys.len(), 3, "backup must contain salt + master_key + params.toml");
+        assert_eq!(
+            imported.keys.len(),
+            3,
+            "backup must contain salt + master_key + params.toml"
+        );
     }
 
     #[test]
@@ -759,7 +767,10 @@ pub(crate) mod tests {
 
         let file = vault
             .db
-            .export_document_file(vault.base_dir.to_string_lossy().to_string(), "phone-doc-1".into())
+            .export_document_file(
+                vault.base_dir.to_string_lossy().to_string(),
+                "phone-doc-1".into(),
+            )
             .unwrap()
             .expect("stored file must be present");
         assert_eq!(file, b"phone file one");
@@ -882,10 +893,7 @@ pub(crate) mod tests {
         let data = tv
             .vault
             .db
-            .export_document_file(
-                tv.vault.base_dir.to_string_lossy().to_string(),
-                merged_id,
-            )
+            .export_document_file(tv.vault.base_dir.to_string_lossy().to_string(), merged_id)
             .unwrap()
             .expect("merged file must be present");
         assert_eq!(data, b"merged file content");

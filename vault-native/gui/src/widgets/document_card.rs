@@ -31,23 +31,21 @@ pub fn view<'a>(
             .into()
     } else {
         let (label, color) = mime_badge(&doc.mime_type);
-        container(
-            text(label).size(18).color(Color::from_rgb(0.8, 0.8, 0.8)),
-        )
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .width(Length::Fill)
-        .height(110)
-        .style(move |_| container::Style {
-            background: Some(iced::Background::Color(Color {
-                r: color.r * 0.35,
-                g: color.g * 0.35,
-                b: color.b * 0.35,
-                a: 1.0,
-            })),
-            ..Default::default()
-        })
-        .into()
+        container(text(label).size(18).color(Color::from_rgb(0.8, 0.8, 0.8)))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .width(Length::Fill)
+            .height(110)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(Color {
+                    r: color.r * 0.35,
+                    g: color.g * 0.35,
+                    b: color.b * 0.35,
+                    a: 1.0,
+                })),
+                ..Default::default()
+            })
+            .into()
     };
 
     let file_size = if doc.file_size > 1_000_000 {
@@ -73,7 +71,9 @@ pub fn view<'a>(
             text(&doc.title).size(13).width(Length::Fill),
             row![
                 container(
-                    text(badge_label).size(9).color(Color::from_rgb(0.9, 0.9, 0.9)),
+                    text(badge_label)
+                        .size(9)
+                        .color(Color::from_rgb(0.9, 0.9, 0.9)),
                 )
                 .padding(Padding::new(2.0).left(6).right(6))
                 .style(move |_| container::Style {
@@ -84,17 +84,16 @@ pub fn view<'a>(
                     },
                     ..Default::default()
                 }),
-                text(file_size).size(10).color(Color::from_rgb(0.5, 0.5, 0.5)),
+                text(file_size)
+                    .size(10)
+                    .color(Color::from_rgb(0.5, 0.5, 0.5)),
                 text("").width(Length::Fill),
-                mouse_area(
-                    text("×").size(12).color(Color::from_rgb(0.5, 0.3, 0.3)),
-                ).on_press(library::Message::RequestDelete(doc.id.clone())),
-                mouse_area(
-                    text("i").size(10).color(Color::from_rgb(0.4, 0.5, 0.7)),
-                ).on_press(library::Message::ShowDocumentInfo(doc.id.clone())),
-                mouse_area(
-                    text(star_label).size(12).color(star_color),
-                ).on_press(library::Message::ToggleFavorite(doc.id.clone())),
+                mouse_area(text("×").size(12).color(Color::from_rgb(0.5, 0.3, 0.3)),)
+                    .on_press(library::Message::RequestDelete(doc.id.clone())),
+                mouse_area(text("i").size(10).color(Color::from_rgb(0.4, 0.5, 0.7)),)
+                    .on_press(library::Message::ShowDocumentInfo(doc.id.clone())),
+                mouse_area(text(star_label).size(12).color(star_color),)
+                    .on_press(library::Message::ToggleFavorite(doc.id.clone())),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
@@ -105,9 +104,7 @@ pub fn view<'a>(
     .spacing(0)
     .width(180);
 
-    mouse_area(
-        container(card_content).style(common::card_style()),
-    )
-    .on_press(library::Message::OpenDocument(doc.id.clone()))
-    .into()
+    mouse_area(container(card_content).style(common::card_style()))
+        .on_press(library::Message::OpenDocument(doc.id.clone()))
+        .into()
 }

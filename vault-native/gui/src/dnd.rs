@@ -96,8 +96,7 @@ mod linux {
         // Select for events on our window so we receive ClientMessage/SelectionNotify
         conn.change_window_attributes(
             our_window,
-            &ChangeWindowAttributesAux::new()
-                .event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
         )?;
 
         conn.flush()?;
@@ -130,13 +129,7 @@ mod linux {
                 }
                 31 => {
                     // SelectionNotify
-                    handle_selection_notify(
-                        &conn,
-                        &raw,
-                        &pending,
-                        our_window,
-                        xdnd_finished,
-                    );
+                    handle_selection_notify(&conn, &raw, &pending, our_window, xdnd_finished);
                 }
                 _ => {}
             }
@@ -218,9 +211,7 @@ mod linux {
         }
 
         // Read the URI list from the property
-        let reply = match conn
-            .get_property(true, our_window, property, AtomEnum::ANY, 0, 0xFFFF)
-        {
+        let reply = match conn.get_property(true, our_window, property, AtomEnum::ANY, 0, 0xFFFF) {
             Ok(cookie) => match cookie.reply() {
                 Ok(reply) => Some(reply),
                 Err(e) => {
@@ -309,12 +300,7 @@ mod linux {
             event[12 + i * 4..16 + i * 4].copy_from_slice(&val.to_le_bytes());
         }
 
-        if let Err(e) = conn.send_event(
-            false,
-            dest_window,
-            EventMask::SUBSTRUCTURE_NOTIFY,
-            event,
-        ) {
+        if let Err(e) = conn.send_event(false, dest_window, EventMask::SUBSTRUCTURE_NOTIFY, event) {
             tracing::error!("send_event failed: {e}");
         }
     }
@@ -365,10 +351,7 @@ mod linux {
         }
     }
 
-    fn intern_atom(
-        conn: &RustConnection,
-        name: &[u8],
-    ) -> Result<Atom, Box<dyn std::error::Error>> {
+    fn intern_atom(conn: &RustConnection, name: &[u8]) -> Result<Atom, Box<dyn std::error::Error>> {
         Ok(conn.intern_atom(false, name)?.reply()?.atom)
     }
 }

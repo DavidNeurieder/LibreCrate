@@ -12,10 +12,22 @@ pub fn resolve_master_key(vault_dir: &Path, password: &str) -> anyhow::Result<Ve
         Ok(s) => {
             let p: toml::Value = toml::from_str(&s)?;
             Argon2Params {
-                memory_cost: p.get("memory_cost").and_then(|v| v.as_integer()).unwrap_or(19456) as u32,
-                iterations: p.get("iterations").and_then(|v| v.as_integer()).unwrap_or(2) as u32,
-                parallelism: p.get("parallelism").and_then(|v| v.as_integer()).unwrap_or(2) as u32,
-                hash_length: p.get("hash_length").and_then(|v| v.as_integer()).unwrap_or(32) as i32,
+                memory_cost: p
+                    .get("memory_cost")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(19456) as u32,
+                iterations: p
+                    .get("iterations")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(2) as u32,
+                parallelism: p
+                    .get("parallelism")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(2) as u32,
+                hash_length: p
+                    .get("hash_length")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(32) as i32,
             }
         }
         Err(_) => Argon2Params::default(),

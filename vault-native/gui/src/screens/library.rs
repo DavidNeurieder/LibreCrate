@@ -1,6 +1,8 @@
 use iced::{
-    widget::{button, column, container, image, pick_list, row, scrollable, text, text_input, Column, Row},
-    Element, Task, Length,
+    widget::{
+        button, column, container, image, pick_list, row, scrollable, text, text_input, Column, Row,
+    },
+    Element, Length, Task,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -164,9 +166,11 @@ impl State {
         let vault = self.vault.clone();
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || vault.list_documents().map_err(|e| e.to_string()))
-                    .await
-                    .map_err(|e| e.to_string())?
+                tokio::task::spawn_blocking(move || {
+                    vault.list_documents().map_err(|e| e.to_string())
+                })
+                .await
+                .map_err(|e| e.to_string())?
             },
             |result| crate::app::Message::Library(Message::DocumentsLoaded(result)),
         )
@@ -181,9 +185,15 @@ impl State {
 
     fn sorted_documents(docs: &mut [DocumentRow], sort: SortOption) {
         match sort {
-            SortOption::RecentlyOpened => docs.sort_by(|a, b| b.last_opened_at.cmp(&a.last_opened_at)),
-            SortOption::NameAsc => docs.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase())),
-            SortOption::NameDesc => docs.sort_by(|a, b| b.title.to_lowercase().cmp(&a.title.to_lowercase())),
+            SortOption::RecentlyOpened => {
+                docs.sort_by(|a, b| b.last_opened_at.cmp(&a.last_opened_at))
+            }
+            SortOption::NameAsc => {
+                docs.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            }
+            SortOption::NameDesc => {
+                docs.sort_by(|a, b| b.title.to_lowercase().cmp(&a.title.to_lowercase()))
+            }
             SortOption::NewestFirst => docs.sort_by(|a, b| b.imported_at.cmp(&a.imported_at)),
             SortOption::OldestFirst => docs.sort_by(|a, b| a.imported_at.cmp(&b.imported_at)),
         }
@@ -292,7 +302,9 @@ impl State {
             Message::ConfirmRename(id) => {
                 let new_name = self.rename_name.clone();
                 self.rename_name.clear();
-                Task::done(crate::app::Message::Library(Message::RenameDocument(id, new_name)))
+                Task::done(crate::app::Message::Library(Message::RenameDocument(
+                    id, new_name,
+                )))
             }
             Message::OpenDocument(id) => {
                 if let Some(doc) = self.documents.iter().find(|d| d.id == id) {
@@ -321,42 +333,48 @@ impl State {
                     },
                 )
             }
-            Message::NavigateToSettings => {
-                Task::done(crate::app::Message::Navigate(Navigation::Settings(self.vault.clone())))
-            }
-            Message::NavigateToExport => {
-                Task::done(crate::app::Message::Navigate(Navigation::Export(self.vault.clone())))
-            }
-            Message::NavigateToExportDocs => {
-                Task::done(crate::app::Message::Navigate(Navigation::ExportDocs(self.vault.clone())))
-            }
+            Message::NavigateToSettings => Task::done(crate::app::Message::Navigate(
+                Navigation::Settings(self.vault.clone()),
+            )),
+            Message::NavigateToExport => Task::done(crate::app::Message::Navigate(
+                Navigation::Export(self.vault.clone()),
+            )),
+            Message::NavigateToExportDocs => Task::done(crate::app::Message::Navigate(
+                Navigation::ExportDocs(self.vault.clone()),
+            )),
             Message::DocumentsLoaded(Ok(mut docs)) => {
                 Self::sorted_documents(&mut docs, self.sort_option);
                 self.documents = docs;
                 self.loading = false;
                 self.thumbnails.clear();
                 let vault = self.vault.clone();
-                let tasks: Vec<Task<crate::app::Message>> = self.documents.iter().map(|doc| {
-                    let vault = vault.clone();
-                    let id = doc.id.clone();
-                    let id2 = id.clone();
-                    Task::perform(
-                        async move {
-                            tokio::task::spawn_blocking(move || vault.load_thumbnail(&id2))
-                                .await
-                                .ok()
-                                .flatten()
-                        },
-                        move |thumb| {
-                            thumb
-                                .map(|data| {
-                                    let handle = image::Handle::from_bytes(data);
-                                    crate::app::Message::Library(Message::ThumbnailLoaded(id, handle))
-                                })
-                                .unwrap_or(crate::app::Message::Library(Message::Noop))
-                        },
-                    )
-                }).collect();
+                let tasks: Vec<Task<crate::app::Message>> = self
+                    .documents
+                    .iter()
+                    .map(|doc| {
+                        let vault = vault.clone();
+                        let id = doc.id.clone();
+                        let id2 = id.clone();
+                        Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || vault.load_thumbnail(&id2))
+                                    .await
+                                    .ok()
+                                    .flatten()
+                            },
+                            move |thumb| {
+                                thumb
+                                    .map(|data| {
+                                        let handle = image::Handle::from_bytes(data);
+                                        crate::app::Message::Library(Message::ThumbnailLoaded(
+                                            id, handle,
+                                        ))
+                                    })
+                                    .unwrap_or(crate::app::Message::Library(Message::Noop))
+                            },
+                        )
+                    })
+                    .collect();
                 Task::batch(tasks)
             }
             Message::DocumentsLoaded(Err(e)) => {
@@ -398,9 +416,7 @@ impl State {
                     move |maybe_doc| {
                         if let Some(doc) = maybe_doc {
                             crate::app::Message::Navigate(open_navigation_at_page(
-                                &doc,
-                                vault2,
-                                page,
+                                &doc, vault2, page,
                             ))
                         } else {
                             crate::app::Message::Library(Message::SearchChanged(String::new()))
@@ -478,17 +494,23 @@ impl State {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let sort_picker = pick_list(SortOption::ALL, Some(self.sort_option), Message::SortChanged)
-            .width(Length::Shrink);
+        let sort_picker = pick_list(
+            SortOption::ALL,
+            Some(self.sort_option),
+            Message::SortChanged,
+        )
+        .width(Length::Shrink);
 
-        let filter_row = TypeFilter::ALL.iter().fold(
-            Row::new().spacing(6),
-            |row, &f| {
+        let filter_row = TypeFilter::ALL
+            .iter()
+            .fold(Row::new().spacing(6), |row, &f| {
                 let is_active = self.type_filter == f;
                 let label = text(format!("{f}")).size(12);
                 let chip = if is_active {
                     button(label).style(|_theme, _status| button::Style {
-                        background: Some(iced::Background::Color(iced::Color::from_rgb(0.25, 0.45, 0.7))),
+                        background: Some(iced::Background::Color(iced::Color::from_rgb(
+                            0.25, 0.45, 0.7,
+                        ))),
                         text_color: iced::Color::WHITE,
                         border: iced::Border {
                             color: iced::Color::from_rgb(0.3, 0.5, 0.8),
@@ -499,7 +521,9 @@ impl State {
                     })
                 } else {
                     button(label).style(|_theme, _status| button::Style {
-                        background: Some(iced::Background::Color(iced::Color::from_rgb(0.15, 0.15, 0.17))),
+                        background: Some(iced::Background::Color(iced::Color::from_rgb(
+                            0.15, 0.15, 0.17,
+                        ))),
                         text_color: iced::Color::from_rgb(0.7, 0.72, 0.75),
                         border: iced::Border {
                             color: iced::Color::from_rgb(0.25, 0.25, 0.28),
@@ -510,8 +534,7 @@ impl State {
                     })
                 };
                 row.push(chip.on_press(Message::FilterChanged(f)))
-            },
-        );
+            });
 
         let subtitle = match self.documents.len() {
             0 => "No documents".to_string(),
@@ -529,7 +552,8 @@ impl State {
                 crate::widgets::common::subtle_button("⚙").on_press(Message::NavigateToSettings),
                 crate::widgets::common::subtle_button("+").on_press(Message::Import),
                 crate::widgets::common::subtle_button("⬇").on_press(Message::NavigateToExport),
-                crate::widgets::common::subtle_button("ZIP").on_press(Message::NavigateToExportDocs),
+                crate::widgets::common::subtle_button("ZIP")
+                    .on_press(Message::NavigateToExportDocs),
             ]
             .spacing(10)
             .padding(iced::Padding::new(8.0).left(16.0).right(16.0))
@@ -553,7 +577,9 @@ impl State {
         } else if let Some(ref err) = self.error {
             container(
                 column![
-                    text("Error").size(18).color(iced::Color::from_rgb(1.0, 0.3, 0.3)),
+                    text("Error")
+                        .size(18)
+                        .color(iced::Color::from_rgb(1.0, 0.3, 0.3)),
                     text(err).size(14),
                 ]
                 .spacing(8)
@@ -573,15 +599,18 @@ impl State {
                     .height(Length::Fill)
                     .into()
             } else {
-                let list = results.iter().fold(
-                    Column::new().spacing(8).padding(16),
-                    |col, hit| {
+                let list = results
+                    .iter()
+                    .fold(Column::new().spacing(8).padding(16), |col, hit| {
                         let page = hit.page_number.unwrap_or(0).max(0) as usize;
                         let card = column![
                             text(&hit.title).size(14).width(300),
-                            text(format!("{}  •  {} match(es)", hit.location_label, hit.match_count))
-                                .size(11)
-                                .color(iced::Color::from_rgb(0.6, 0.64, 0.7)),
+                            text(format!(
+                                "{}  •  {} match(es)",
+                                hit.location_label, hit.match_count
+                            ))
+                            .size(11)
+                            .color(iced::Color::from_rgb(0.6, 0.64, 0.7)),
                             button(
                                 text(plain_snippet(&hit.snippet))
                                     .size(11)
@@ -594,8 +623,7 @@ impl State {
                             container(card.spacing(4).padding(12))
                                 .style(crate::widgets::common::card_style()),
                         )
-                    },
-                );
+                    });
                 scrollable(list).into()
             }
         } else {
@@ -607,12 +635,9 @@ impl State {
                     "Press Ctrl+I or tap + to import files."
                 };
                 container(
-                    column![
-                        text("No documents yet").size(18),
-                        text(hint).size(13),
-                    ]
-                    .spacing(8)
-                    .align_x(iced::Alignment::Center),
+                    column![text("No documents yet").size(18), text(hint).size(13),]
+                        .spacing(8)
+                        .align_x(iced::Alignment::Center),
                 )
                 .center_x(Length::Fill)
                 .center_y(Length::Fill)
@@ -620,23 +645,20 @@ impl State {
                 .height(Length::Fill)
                 .into()
             } else {
-                let grid = filtered.chunks(4).fold(
-                    Column::new().spacing(12).padding(16),
-                    |col, chunk| {
-                        col.push(
-                            chunk
-                                .iter()
-                                .fold(
-                                    Row::new().spacing(12).width(Length::Fill),
-                                    |row, doc| {
+                let grid =
+                    filtered
+                        .chunks(4)
+                        .fold(Column::new().spacing(12).padding(16), |col, chunk| {
+                            col.push(
+                                chunk
+                                    .iter()
+                                    .fold(Row::new().spacing(12).width(Length::Fill), |row, doc| {
                                         let thumb = self.thumbnails.get(&doc.id);
                                         row.push(document_card::view(doc, thumb))
-                                    },
-                                )
-                                .width(Length::Fill),
-                        )
-                    },
-                );
+                                    })
+                                    .width(Length::Fill),
+                            )
+                        });
                 scrollable(grid).into()
             }
         };
@@ -660,19 +682,21 @@ impl State {
             let did = delete_id.clone();
             let dname = doc_name.clone();
             let overlay = Self::delete_dialog(did, dname);
-            return container(
-                column![content, overlay],
-            )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+            return container(column![content, overlay])
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
         }
 
-        container(content).width(Length::Fill).height(Length::Fill).into()
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     fn info_panel(&self, doc: &DocumentRow) -> Element<'_, Message> {
-        let mime_display = doc.mime_type
+        let mime_display = doc
+            .mime_type
             .split('/')
             .next_back()
             .unwrap_or(&doc.mime_type)
@@ -714,7 +738,9 @@ impl State {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             row![
-                text("Title:").size(12).color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                text("Title:")
+                    .size(12)
+                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
                 text_input("Document title", &self.rename_name)
                     .on_input(Message::RenameNameChanged)
                     .on_submit(Message::ConfirmRename(doc.id.clone()))
@@ -723,29 +749,52 @@ impl State {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             row![
-                text("Type:").size(12).color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                text("Type:")
+                    .size(12)
+                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
                 text(mime_display).size(12),
-            ].spacing(8),
+            ]
+            .spacing(8),
             row![
-                text("Size:").size(12).color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                text("Size:")
+                    .size(12)
+                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
                 text(size_display).size(12),
-            ].spacing(8),
+            ]
+            .spacing(8),
             row![
-                text("Pages:").size(12).color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                text("Pages:")
+                    .size(12)
+                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
                 text(page_display).size(12),
-            ].spacing(8),
+            ]
+            .spacing(8),
             row![
-                text("Author:").size(12).color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
-                text(if doc.author.is_empty() { "-".into() } else { doc.author.clone() }).size(12),
-            ].spacing(8),
+                text("Author:")
+                    .size(12)
+                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                text(if doc.author.is_empty() {
+                    "-".into()
+                } else {
+                    doc.author.clone()
+                })
+                .size(12),
+            ]
+            .spacing(8),
             row![
-                text("Imported:").size(12).color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                text("Imported:")
+                    .size(12)
+                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
                 text(imported_display).size(12),
-            ].spacing(8),
+            ]
+            .spacing(8),
             row![
-                text("Last opened:").size(12).color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                text("Last opened:")
+                    .size(12)
+                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
                 text(opened_display).size(12),
-            ].spacing(8),
+            ]
+            .spacing(8),
         ]
         .spacing(8)
         .padding(16);
@@ -762,7 +811,8 @@ impl State {
             text(format!("Are you sure you want to delete \"{}\"?", doc_name))
                 .size(13)
                 .width(Length::Fixed(320.0)),
-            text("This action cannot be undone.").size(11)
+            text("This action cannot be undone.")
+                .size(11)
                 .color(iced::Color::from_rgb(0.7, 0.5, 0.5)),
             row![
                 crate::widgets::common::subtle_button("Cancel").on_press(Message::CancelDelete),
@@ -770,7 +820,9 @@ impl State {
                     .on_press(Message::ConfirmDelete(doc_id))
                     .style(|_theme, _status| button::Style {
                         text_color: iced::Color::WHITE,
-                        background: Some(iced::Background::Color(iced::Color::from_rgb(0.7, 0.2, 0.2))),
+                        background: Some(iced::Background::Color(iced::Color::from_rgb(
+                            0.7, 0.2, 0.2
+                        ))),
                         border: iced::Border {
                             color: iced::Color::from_rgb(0.8, 0.3, 0.3),
                             width: 1.0,
@@ -787,19 +839,18 @@ impl State {
         .padding(20)
         .width(Length::Fixed(380.0));
 
-        container(
-            container(dialog)
-                .style(crate::widgets::common::card_style())
-        )
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(iced::Background::Color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
-            ..Default::default()
-        })
-        .into()
+        container(container(dialog).style(crate::widgets::common::card_style()))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgba(
+                    0.0, 0.0, 0.0, 0.5,
+                ))),
+                ..Default::default()
+            })
+            .into()
     }
 }
 
@@ -1021,7 +1072,9 @@ mod tests {
         ui.click("⚙").unwrap();
         let msgs: Vec<Message> = ui.into_messages().collect();
         assert!(!msgs.is_empty());
-        assert!(msgs.iter().any(|m| matches!(m, Message::NavigateToSettings)));
+        assert!(msgs
+            .iter()
+            .any(|m| matches!(m, Message::NavigateToSettings)));
     }
 
     #[test]
@@ -1179,10 +1232,7 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].id, "doc_search_2");
         assert!(
-            results[0]
-                .first_snippet
-                .to_lowercase()
-                .contains("pizza"),
+            results[0].first_snippet.to_lowercase().contains("pizza"),
             "snippet should contain 'pizza', got: {}",
             results[0].first_snippet
         );

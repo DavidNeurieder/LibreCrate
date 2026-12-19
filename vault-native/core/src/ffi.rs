@@ -504,33 +504,76 @@ impl DbHandle {
         )?)
     }
 
-    pub fn list_note_backlinks(&self, note_id: String) -> Result<Vec<crate::db::notes::NoteLinkRow>, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+    pub fn list_note_backlinks(
+        &self,
+        note_id: String,
+    ) -> Result<Vec<crate::db::notes::NoteLinkRow>, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         Ok(crate::db::notes::list_backlinks(conn, &note_id)?)
     }
 
-    pub fn list_note_outgoing_links(&self, note_id: String) -> Result<Vec<crate::db::notes::NoteLinkRow>, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+    pub fn list_note_outgoing_links(
+        &self,
+        note_id: String,
+    ) -> Result<Vec<crate::db::notes::NoteLinkRow>, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         Ok(crate::db::notes::list_outgoing_links(conn, &note_id)?)
     }
 
-    pub fn list_note_tasks(&self, note_id: String) -> Result<Vec<crate::db::notes::NoteTaskRow>, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+    pub fn list_note_tasks(
+        &self,
+        note_id: String,
+    ) -> Result<Vec<crate::db::notes::NoteTaskRow>, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         Ok(crate::db::notes::list_note_tasks(conn, &note_id)?)
     }
 
-    pub fn list_open_tasks(&self) -> Result<Vec<crate::db::notes::NoteTaskRow>, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+    pub fn list_open_tasks(
+        &self,
+    ) -> Result<Vec<crate::db::notes::NoteTaskRow>, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         Ok(crate::db::notes::list_open_tasks(conn)?)
     }
 
-    pub fn list_all_tasks(&self) -> Result<Vec<crate::db::notes::NoteTaskRow>, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+    pub fn list_all_tasks(
+        &self,
+    ) -> Result<Vec<crate::db::notes::NoteTaskRow>, crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         Ok(crate::db::notes::list_all_tasks(conn)?)
     }
 
@@ -541,8 +584,14 @@ impl DbHandle {
         content: String,
         created_at: i64,
     ) -> Result<(), crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         crate::db::notes::save_note_revision(conn, &id, &note_id, &content, created_at, 20)?;
         Ok(())
     }
@@ -552,17 +601,33 @@ impl DbHandle {
         note_id: String,
         limit: u32,
     ) -> Result<Vec<crate::db::notes::NoteRevisionRow>, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
-        Ok(crate::db::notes::list_note_revisions(conn, &note_id, limit as usize)?)
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        Ok(crate::db::notes::list_note_revisions(
+            conn,
+            &note_id,
+            limit as usize,
+        )?)
     }
 
     pub fn get_note_revision(
         &self,
         revision_id: String,
     ) -> Result<Option<crate::db::notes::NoteRevisionRow>, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         Ok(crate::db::notes::get_note_revision(conn, &revision_id)?)
     }
 
@@ -572,8 +637,14 @@ impl DbHandle {
         content: String,
         updated_at: i64,
     ) -> Result<(), crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         crate::db::notes::save_note_draft(conn, &note_id, &content, updated_at)?;
         Ok(())
     }
@@ -582,17 +653,26 @@ impl DbHandle {
         &self,
         note_id: String,
     ) -> Result<Option<crate::db::notes::NoteDraftRow>, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         Ok(crate::db::notes::get_note_draft(conn, &note_id)?)
     }
 
-    pub fn delete_note_draft(
-        &self,
-        note_id: String,
-    ) -> Result<(), crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+    pub fn delete_note_draft(&self, note_id: String) -> Result<(), crate::error::Error> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         crate::db::notes::delete_note_draft(conn, &note_id)?;
         Ok(())
     }
@@ -606,8 +686,14 @@ impl DbHandle {
         id: String,
         line_no: i32,
     ) -> Result<bool, crate::error::Error> {
-        let state = self.inner.lock().map_err(|e| crate::error::Error::Database(e.to_string()))?;
-        let conn = state.conn.as_ref().ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
         Ok(crate::db::storage::toggle_note_task(
             conn,
             std::path::Path::new(&base_dir),
@@ -778,9 +864,14 @@ impl DbHandle {
             .conn
             .as_ref()
             .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
-        Ok(crate::db::queries::set_document_archived(conn, &id, is_archived)?)
+        Ok(crate::db::queries::set_document_archived(
+            conn,
+            &id,
+            is_archived,
+        )?)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_document_full(
         &self,
         id: String,

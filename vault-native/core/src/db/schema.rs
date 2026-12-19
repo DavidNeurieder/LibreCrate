@@ -312,9 +312,8 @@ fn apply_migrations(conn: &Connection, mut version: i64) -> rusqlite::Result<()>
                                AND NOT EXISTS (SELECT 1 FROM document_text_segments s
                                                WHERE s.document_id = d.id)",
                         )?;
-                        let mapped = stmt.query_map([], |r| {
-                            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                        })?;
+                        let mapped =
+                            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
                         mapped.filter_map(|r| r.ok()).collect()
                     };
                     for (id, mime, text) in rows {
@@ -821,20 +820,55 @@ mod tests {
         migrate_schema(&conn).unwrap();
 
         assert_eq!(get_schema_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
-        assert!(table_exists(&conn, "note_drafts").unwrap(), "note_drafts table must exist after v8 migration");
+        assert!(
+            table_exists(&conn, "note_drafts").unwrap(),
+            "note_drafts table must exist after v8 migration"
+        );
 
-        let links: i64 = conn.query_row("SELECT COUNT(*) FROM note_links WHERE source_note_id='n1'", [], |r| r.get(0)).unwrap();
-        let tasks: i64 = conn.query_row("SELECT COUNT(*) FROM note_tasks WHERE note_id='n1'", [], |r| r.get(0)).unwrap();
-        let revs: i64 = conn.query_row("SELECT COUNT(*) FROM note_revisions WHERE note_id='n1'", [], |r| r.get(0)).unwrap();
-        let docs: i64 = conn.query_row("SELECT COUNT(*) FROM documents WHERE id='n1'", [], |r| r.get(0)).unwrap();
+        let links: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM note_links WHERE source_note_id='n1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let tasks: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM note_tasks WHERE note_id='n1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let revs: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM note_revisions WHERE note_id='n1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let docs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM documents WHERE id='n1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
         assert_eq!(docs, 1);
         assert_eq!(links, 1);
         assert_eq!(tasks, 1);
         assert_eq!(revs, 1);
 
         // New table is usable.
-        conn.execute("INSERT INTO note_drafts (note_id, content, updated_at) VALUES ('n1','draft',1)", []).unwrap();
-        let draft: String = conn.query_row("SELECT content FROM note_drafts WHERE note_id='n1'", [], |r| r.get(0)).unwrap();
+        conn.execute(
+            "INSERT INTO note_drafts (note_id, content, updated_at) VALUES ('n1','draft',1)",
+            [],
+        )
+        .unwrap();
+        let draft: String = conn
+            .query_row(
+                "SELECT content FROM note_drafts WHERE note_id='n1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(draft, "draft");
     }
 }
