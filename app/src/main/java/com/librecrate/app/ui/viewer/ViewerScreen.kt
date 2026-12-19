@@ -222,6 +222,7 @@ fun ViewerScreen(
                             if (hit != null) jumpPage = if (hit.pageNumber > 0) hit.pageNumber - 1 else 0
                         }) { Text("Next") }
                     }
+                    TextButton(onClick = { viewModel.searchInDocument(inDocQuery) }) { Text("Search") }
                     TextButton(onClick = { showSearchDialog = false }) { Text("Close") }
                 }
             },
