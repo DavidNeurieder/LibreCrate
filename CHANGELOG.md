@@ -1,6 +1,24 @@
 # Changelog
 
-## 0.6.2 (2026-11-15)
+## 0.7.0 (2026-12-19)
+
+### Notes
+
+- **Editor reliability**: autosave with visible status (Saved/Unsaved/Saving/Save failed with tap-to-retry), dirty-back confirmation (system and top-bar back), and safer flush on pause/stop.
+- **Editor UX**: simplified Edit/Preview flow (Split on wide screens), scrollable formatting toolbar with checklist and wiki-link actions, inline find/replace bar (prev/next/replace/all), links & tasks bottom sheet, and font-size control.
+- **Knowledge features**: `[[wiki]]` links with backlinks/outgoing links index, markdown checkbox tasks (toggle in editor and Tasks screen), daily notes, templates, due-date parsing/filtering, and local revision snapshots.
+- **Encrypted draft recovery**: unsaved note drafts are stored in the encrypted vault DB (`note_drafts`, schema v8) instead of new plaintext draft files; legacy plaintext drafts are read/cleaned up.
+
+### Fixes
+
+- **New note save failure**: fixed empty-content deduplication returning an existing note ID, which could make a newly created note appear saved but not persist. New-note creation now uses the imported ID and surfaces import failures.
+- **Main library cleanup**: removed redundant note-creation/actions from the main page (single New note action; Daily/Tasks/Select/Archived quick controls removed from the main bar).
+
+### Migration & tests
+
+- Added schema v7→v8 migration coverage for `note_drafts` while preserving existing notes/links/tasks/revisions.
+- Added note save/revision/draft regression tests (Rust + Android unit tests).
+
 
 ### Build
 
