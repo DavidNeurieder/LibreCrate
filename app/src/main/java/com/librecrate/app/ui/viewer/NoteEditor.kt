@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -269,7 +273,8 @@ fun NoteEditor(
         }
     }
 
-    var mode by remember(document.id) { mutableStateOf(EditorMode.Split) }
+    val isWideScreen = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840
+    var mode by remember(document.id) { mutableStateOf(EditorMode.Edit) }
     var showLinks by remember(document.id) { mutableStateOf(false) }
     var outgoingLinks by remember { mutableStateOf<List<NoteLinkRow>>(emptyList()) }
     var backlinks by remember { mutableStateOf<List<NoteLinkRow>>(emptyList()) }
@@ -285,7 +290,6 @@ fun NoteEditor(
             .take(6)
             .toList()
     }
-    val (wordCount, charCount) = remember(editor.text) { counts(editor.text) }
     var focusMode by remember(document.id) { mutableStateOf(false) }
     var fontScale by remember(document.id) { mutableStateOf(1.0f) }
 
@@ -387,9 +391,12 @@ fun NoteEditor(
     }
 
     Column(modifier = Modifier.fillMaxSize().imePadding()) {
-        if (!focusMode) {
+        if (!focusMode && mode != EditorMode.Preview) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FormatToolbarButton(icon = Icons.Filled.FormatBold, contentDescription = "Bold") {
@@ -404,6 +411,12 @@ fun NoteEditor(
                 FormatToolbarButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet list") {
                     editor = editor.insertLinePrefix("- ")
                 }
+                FormatToolbarButton(icon = Icons.Filled.CheckBox, contentDescription = "Checklist") {
+                    editor = editor.insertLinePrefix("- [ ] ")
+                }
+                FormatToolbarButton(icon = Icons.Filled.Link, contentDescription = "Wiki link") {
+                    editor = editor.insertAround("[[", "]]", "note")
+                }
                 ModeButton("A${if (fontScale >= 1.2f) "+" else ""}", fontScale != 1.0f) {
                     fontScale = when {
                         fontScale < 1.0f -> 1.0f
@@ -412,25 +425,25 @@ fun NoteEditor(
                         else -> 0.9f
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "$wordCount words | $charCount chars · ${saveState.label()}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (saveState == SaveState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!focusMode) {
-                ModeButton("Edit", mode == EditorMode.Edit) { mode = EditorMode.Edit }
-                ModeButton("Split", mode == EditorMode.Split) { mode = EditorMode.Split }
-                ModeButton("Preview", mode == EditorMode.Preview) { mode = EditorMode.Preview }
-            }
-            Spacer(Modifier.weight(1f))
-            if (!focusMode) {
+                if (isWideScreen) {
+                    ModeButton("Split", mode == EditorMode.Split) {
+                        mode = if (mode == EditorMode.Split) EditorMode.Edit else EditorMode.Split
+                    }
+                }
+                ModeButton(if (mode == EditorMode.Preview) "Edit" else "Preview", mode == EditorMode.Preview) {
+                    mode = if (mode == EditorMode.Preview) EditorMode.Edit else EditorMode.Preview
+                }
                 ModeButton("Tpl", showTemplates) { showTemplates = !showTemplates }
                 ModeButton("Hist", showHistory) {
                     showHistory = !showHistory
@@ -439,7 +452,6 @@ fun NoteEditor(
                     }
                 }
                 ModeButton("Find", showFindReplace) { showFindReplace = !showFindReplace }
-                ModeButton("Share", false) { shareNote() }
                 ModeButton("Links", showLinks) {
                     showLinks = !showLinks
                     if (showLinks) {
@@ -450,7 +462,20 @@ fun NoteEditor(
                         }
                     }
                 }
+                ModeButton("Share", false) { shareNote() }
             }
+            Spacer(Modifier.weight(1f))
+            Text(
+                when (saveState) {
+                    SaveState.Saving -> "Saving…"
+                    SaveState.Error -> "Save failed"
+                    SaveState.Dirty -> "Unsaved"
+                    else -> "Saved"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (saveState == SaveState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = if (saveState == SaveState.Error) Modifier.clickable { saveNow(editor.text) } else Modifier,
+            )
             ModeButton(if (focusMode) "Exit focus" else "Focus", focusMode) { focusMode = !focusMode }
         }
         HorizontalDivider()
