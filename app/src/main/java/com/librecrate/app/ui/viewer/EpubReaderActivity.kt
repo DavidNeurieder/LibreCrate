@@ -521,7 +521,12 @@ private fun EpubReaderScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showSearchDialog = false }) { Text("Close") } },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { runSearch(searchQuery) }) { Text("Search") }
+                    TextButton(onClick = { showSearchDialog = false }) { Text("Close") }
+                }
+            },
             dismissButton = {
                 if (searchHits.isNotEmpty()) {
                     Row {
