@@ -27,6 +27,7 @@ Encrypted document vault for Android, Linux, macOS, and Windows — stores, view
 - **Library view**: Grid/list, type filter, favorites, sort options, and reading-progress indicators
 - **Reading position**: Remembers last page for PDFs and comics, last location for EPUBs; shows "Page X of Y" / "% read" on cards
 - **Full-text search**: FTS5 search across title, author, description, and extracted document text, with highlighted snippets
+- **In-document search**: find text within a PDF or EPUB while reading
 - **Import**: Share intents (single or multiple) and SAF file picker (bulk import)
 - **Thumbnails**: generated automatically for PDFs, EPUBs, PKPass files, comics, and images — including documents restored from older backups that did not include one
 - **Backup**: Single encrypted `.librecrate-backup` file via SAF, verified by your password; importing merges into an existing library, preserves thumbnails stored in the backup, and recreates any that are missing
@@ -190,7 +191,6 @@ librecrate restore ~/my-vault -p "mypassword" ~/backup.librecrate-backup
 ## Known Limitations (current build)
 
 - **No idle auto-lock** — the vault locks only when the app is closed.
-- **No in-document search** — search covers the whole library, not find-within a PDF/EPUB.
 - **Barcodes are display-only** — passes show barcodes; there is no camera scanning.
 - **FTS after merge restore** — full-text search may not work immediately after restoring a backup via merge.
 
