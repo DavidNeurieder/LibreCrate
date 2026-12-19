@@ -785,22 +785,20 @@ private fun readDraftFile(context: android.content.Context, docId: String): Stri
 
 private fun saveDraft(context: android.content.Context, docId: String, text: String) {
     val app = context.applicationContext as LibreCrateApplication
-    val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    coroutineScope.launch {
-        app.vaultRepository.saveNoteDraft(docId, text)
-    }
-    try {
-        draftFile(context, docId).writeText(text)
-    } catch (_: Exception) {
+    CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+        val ok = app.vaultRepository.saveNoteDraft(docId, text)
+        if (!ok) {
+            ErrorLogger.logWarning(context, "NoteEditor", "Encrypted draft save failed for $docId (vault may be locked)")
+        }
     }
 }
 
 private fun deleteDraft(context: android.content.Context, docId: String) {
     val app = context.applicationContext as LibreCrateApplication
-    val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    coroutineScope.launch {
+    CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
         app.vaultRepository.deleteNoteDraft(docId)
     }
+    // Clean up legacy plaintext draft file if present.
     try {
         val f = draftFile(context, docId)
         if (f.exists()) f.delete()
