@@ -102,6 +102,7 @@ impl Vault {
         Ok(self.db.list_documents()?)
     }
 
+    #[allow(dead_code)]
     pub fn search_with_all_matches(&self, query: &str) -> Result<Vec<MultiMatchResult>> {
         Ok(self
             .db

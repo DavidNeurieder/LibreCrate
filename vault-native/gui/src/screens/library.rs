@@ -118,7 +118,6 @@ pub enum Message {
     Imported(Result<usize, String>),
     DocumentsLoaded(Result<Vec<DocumentRow>, String>),
     SearchResultsLoaded(Vec<DocumentSearchHit>),
-    ToggleMatchesExpanded(String),
     OpenSearchMatch(String, usize),
     DropResult(Result<usize, String>),
     ThumbnailLoaded(String, image::Handle),
@@ -384,14 +383,6 @@ impl State {
             }
             Message::SearchResultsLoaded(results) => {
                 self.search_results = Some(results);
-                Task::none()
-            }
-            Message::ToggleMatchesExpanded(id) => {
-                self.expanded_search_id = if self.expanded_search_id.as_deref() == Some(&id) {
-                    None
-                } else {
-                    Some(id)
-                };
                 Task::none()
             }
             Message::OpenSearchMatch(id, page) => {
