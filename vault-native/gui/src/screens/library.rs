@@ -129,7 +129,6 @@ pub struct State {
     pub documents: Vec<DocumentRow>,
     pub search_query: String,
     pub search_results: Option<Vec<DocumentSearchHit>>,
-    pub expanded_search_id: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
     pub thumbnails: HashMap<String, image::Handle>,
@@ -147,7 +146,6 @@ impl State {
             documents: Vec::new(),
             search_query: String::new(),
             search_results: None,
-            expanded_search_id: None,
             loading: true,
             error: None,
             thumbnails: HashMap::new(),
@@ -1210,22 +1208,22 @@ mod tests {
 
         // Search by title
         state.search_query = "Rust".into();
-        let results = state.vault.search_with_all_matches("Rust").unwrap();
+        let results = state.vault.search_library_hits("Rust").unwrap();
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id, "doc_search_1");
+        assert_eq!(results[0].document_id, "doc_search_1");
 
         let _ = state.update(Message::SearchResultsLoaded(results));
         assert_eq!(state.search_results.as_ref().unwrap().len(), 1);
 
         // Search by content (FTS text_content match)
         state.search_query = "pizza".into();
-        let results = state.vault.search_with_all_matches("pizza").unwrap();
+        let results = state.vault.search_library_hits("pizza").unwrap();
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id, "doc_search_2");
+        assert_eq!(results[0].document_id, "doc_search_2");
         assert!(
-            results[0].first_snippet.to_lowercase().contains("pizza"),
+            results[0].snippet.to_lowercase().contains("pizza"),
             "snippet should contain 'pizza', got: {}",
-            results[0].first_snippet
+            results[0].snippet
         );
 
         let _ = state.update(Message::SearchResultsLoaded(results));
@@ -1233,7 +1231,7 @@ mod tests {
 
         // No matches for nonexistent term
         state.search_query = "nonexistent".into();
-        let results = state.vault.search_with_all_matches("nonexistent").unwrap();
+        let results = state.vault.search_library_hits("nonexistent").unwrap();
         assert!(results.is_empty());
 
         let _ = state.update(Message::SearchResultsLoaded(results));
