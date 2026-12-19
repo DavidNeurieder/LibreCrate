@@ -762,4 +762,79 @@ mod tests {
         assert_eq!(get_schema_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
         assert!(column_exists(&conn, "documents", "content_hash").unwrap());
     }
+
+    #[test]
+    fn test_migrate_v7_to_v8_adds_note_drafts_and_preserves_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate a v7 database: documents + note_links + note_tasks + note_revisions.
+        conn.execute_batch(
+            "
+            CREATE TABLE documents (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                page_count INTEGER NOT NULL,
+                author TEXT NOT NULL,
+                description TEXT NOT NULL,
+                imported_at INTEGER NOT NULL,
+                last_opened_at INTEGER NOT NULL,
+                modified_at INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                is_archived INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE note_links (
+                source_note_id TEXT NOT NULL,
+                target_note_id TEXT,
+                target_title TEXT NOT NULL,
+                link_text TEXT NOT NULL,
+                PRIMARY KEY (source_note_id, target_title, link_text)
+            );
+            CREATE TABLE note_tasks (
+                note_id TEXT NOT NULL,
+                line_no INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                is_completed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (note_id, line_no)
+            );
+            CREATE TABLE note_revisions (
+                id TEXT NOT NULL PRIMARY KEY,
+                note_id TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            INSERT INTO documents (id,title,file_name,mime_type,file_path,file_size,page_count,author,description,imported_at,last_opened_at)
+                VALUES ('n1','Note 1','note.md','text/markdown','files/n1',0,0,'','',0,0);
+            INSERT INTO note_links (source_note_id,target_note_id,target_title,link_text)
+                VALUES ('n1',NULL,'Other','Other');
+            INSERT INTO note_tasks (note_id,line_no,text,is_completed)
+                VALUES ('n1',0,'todo',0);
+            INSERT INTO note_revisions (id,note_id,content,created_at)
+                VALUES ('r1','n1','hello',123);
+            ",
+        )
+        .unwrap();
+        set_schema_version(&conn, 7).unwrap();
+
+        migrate_schema(&conn).unwrap();
+
+        assert_eq!(get_schema_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+        assert!(table_exists(&conn, "note_drafts").unwrap(), "note_drafts table must exist after v8 migration");
+
+        let links: i64 = conn.query_row("SELECT COUNT(*) FROM note_links WHERE source_note_id='n1'", [], |r| r.get(0)).unwrap();
+        let tasks: i64 = conn.query_row("SELECT COUNT(*) FROM note_tasks WHERE note_id='n1'", [], |r| r.get(0)).unwrap();
+        let revs: i64 = conn.query_row("SELECT COUNT(*) FROM note_revisions WHERE note_id='n1'", [], |r| r.get(0)).unwrap();
+        let docs: i64 = conn.query_row("SELECT COUNT(*) FROM documents WHERE id='n1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(docs, 1);
+        assert_eq!(links, 1);
+        assert_eq!(tasks, 1);
+        assert_eq!(revs, 1);
+
+        // New table is usable.
+        conn.execute("INSERT INTO note_drafts (note_id, content, updated_at) VALUES ('n1','draft',1)", []).unwrap();
+        let draft: String = conn.query_row("SELECT content FROM note_drafts WHERE note_id='n1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(draft, "draft");
+    }
 }
