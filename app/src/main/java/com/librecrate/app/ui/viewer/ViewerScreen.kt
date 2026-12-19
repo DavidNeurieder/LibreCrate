@@ -349,6 +349,7 @@ fun ViewerScreen(
             },
         )
     }
+    var noteBackInterceptor by remember { mutableStateOf<(() -> Boolean)?>(null) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -360,7 +361,7 @@ fun ViewerScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { if (noteBackInterceptor?.invoke() != true) onBack() }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -501,6 +502,7 @@ fun ViewerScreen(
                             filePath = file.absolutePath,
                             onOpenNote = onOpenNote,
                             onBack = onBack,
+                            onRegisterBackInterceptor = { noteBackInterceptor = it },
                         )
                         DocumentType.IMAGE -> ImageViewer(file = file, document = doc)
                         DocumentType.UNKNOWN -> EmptyState(

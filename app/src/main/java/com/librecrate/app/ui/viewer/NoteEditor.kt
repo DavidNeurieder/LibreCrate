@@ -83,6 +83,7 @@ fun NoteEditor(
     filePath: String,
     onOpenNote: (String) -> Unit = {},
     onBack: () -> Unit = {},
+    onRegisterBackInterceptor: (((() -> Boolean)?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as LibreCrateApplication
@@ -108,10 +109,14 @@ fun NoteEditor(
     var revisions by remember { mutableStateOf<List<uniffi.vault_native.NoteRevisionRow>>(emptyList()) }
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
+    var findIndex by remember { mutableStateOf(0) }
     var pendingDraft by remember(document.id) { mutableStateOf<String?>(null) }
     var showLeaveDialog by remember(document.id) { mutableStateOf(false) }
     val isDirty = loaded && editor.text != lastSavedText
     BackHandler(enabled = isDirty) { showLeaveDialog = true }
+    val interceptBack: () -> Boolean = { if (isDirty) { showLeaveDialog = true; true } else false }
+    LaunchedEffect(isDirty, showLeaveDialog) { onRegisterBackInterceptor?.invoke(interceptBack) }
+    DisposableEffect(Unit) { onDispose { onRegisterBackInterceptor?.invoke(null) } }
 
     LaunchedEffect(document.id, filePath) {
         val content = withContext(Dispatchers.IO) {
@@ -479,6 +484,67 @@ fun NoteEditor(
             ModeButton(if (focusMode) "Exit focus" else "Focus", focusMode) { focusMode = !focusMode }
         }
         HorizontalDivider()
+        if (showFindReplace) {
+            val matches = if (findQuery.isBlank()) emptyList() else {
+                val out = mutableListOf<Int>()
+                var idx = editor.text.indexOf(findQuery)
+                while (idx >= 0) { out.add(idx); idx = editor.text.indexOf(findQuery, idx + findQuery.length.coerceAtLeast(1)) }
+                out
+            }
+            val safeIndex = if (matches.isEmpty()) 0 else findIndex.coerceIn(0, matches.lastIndex)
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = findQuery,
+                        onValueChange = { findQuery = it; findIndex = 0 },
+                        label = { Text("Find") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("${if (matches.isEmpty()) 0 else safeIndex + 1}/${matches.size}", style = MaterialTheme.typography.labelSmall)
+                    TextButton(onClick = {
+                        if (matches.isNotEmpty()) {
+                            val next = (safeIndex - 1 + matches.size) % matches.size
+                            findIndex = next
+                            val start = matches[next]
+                            editor = editor.copy(selection = TextRange(start, start + findQuery.length))
+                        }
+                    }) { Text("Prev") }
+                    TextButton(onClick = {
+                        if (matches.isNotEmpty()) {
+                            val next = (safeIndex + 1) % matches.size
+                            findIndex = next
+                            val start = matches[next]
+                            editor = editor.copy(selection = TextRange(start, start + findQuery.length))
+                        }
+                    }) { Text("Next") }
+                    TextButton(onClick = { showFindReplace = false }) { Text("Close") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = replaceQuery,
+                        onValueChange = { replaceQuery = it },
+                        label = { Text("Replace") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        if (matches.isNotEmpty() && findQuery.isNotEmpty()) {
+                            val start = matches[safeIndex]
+                            val newText = editor.text.substring(0, start) + replaceQuery + editor.text.substring(start + findQuery.length)
+                            editor = TextFieldValue(newText, TextRange(start + replaceQuery.length))
+                        }
+                    }) { Text("Replace") }
+                    TextButton(onClick = {
+                        if (findQuery.isNotEmpty()) {
+                            val newText = editor.text.replace(findQuery, replaceQuery)
+                            if (newText != editor.text) editor = TextFieldValue(newText, TextRange(newText.length))
+                        }
+                    }) { Text("All") }
+                }
+            }
+            HorizontalDivider()
+        }
         if (showLinks) {
             Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                 Text("Links", style = MaterialTheme.typography.labelLarge)
@@ -611,46 +677,6 @@ fun NoteEditor(
                 )
             }
         }
-    }
-
-    if (showFindReplace) {
-        AlertDialog(
-            onDismissRequest = { showFindReplace = false },
-            title = { Text("Find and replace") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = findQuery,
-                        onValueChange = { findQuery = it },
-                        label = { Text("Find") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = replaceQuery,
-                        onValueChange = { replaceQuery = it },
-                        label = { Text("Replace with") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val find = findQuery
-                    if (find.isNotEmpty() && find != editor.text) {
-                        val newText = editor.text.replace(find, replaceQuery)
-                        if (newText != editor.text) {
-                            editor = TextFieldValue(newText, TextRange(newText.length))
-                        }
-                    }
-                    showFindReplace = false
-                }) { Text("Replace all") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFindReplace = false }) { Text("Cancel") }
-            },
-        )
     }
 
     if (showTemplates) {
