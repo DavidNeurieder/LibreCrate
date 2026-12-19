@@ -34,6 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -77,6 +80,7 @@ import uniffi.vault_native.NoteTaskRow
 private enum class SaveState { Idle, Dirty, Saving, Saved, Error }
 private enum class EditorMode { Edit, Split, Preview }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteEditor(
     document: Document,
@@ -464,6 +468,7 @@ fun NoteEditor(
                             outgoingLinks = vault.listNoteOutgoingLinks(document.id)
                             backlinks = vault.listNoteBacklinks(document.id)
                             noteTasks = vault.listNoteTasks(document.id)
+                            if (noteTitles.isEmpty()) noteTitles = vault.listDocuments()
                         }
                     }
                 }
@@ -546,29 +551,38 @@ fun NoteEditor(
             HorizontalDivider()
         }
         if (showLinks) {
-            Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                Text("Links", style = MaterialTheme.typography.labelLarge)
-                Text("Outgoing:", style = MaterialTheme.typography.labelMedium)
-                if (outgoingLinks.isEmpty()) Text("- (none)", style = MaterialTheme.typography.bodySmall)
-                outgoingLinks.forEach { link ->
-                    val targetId = link.targetNoteId
-                    val label = if (targetId == null) "- ${link.linkText} (unresolved)" else "- ${link.linkText} → ${link.targetTitle}"
-                    val onClick = if (targetId == null) { { createNoteFromLink(link.targetTitle) } } else { { onOpenNote(targetId) } }
-                    SimpleTextRow(label, onClick)
-                }
-                Text("Backlinks:", style = MaterialTheme.typography.labelMedium)
-                if (backlinks.isEmpty()) Text("- (none)", style = MaterialTheme.typography.bodySmall)
-                backlinks.forEach { link ->
-                    SimpleTextRow("- ${link.sourceNoteId}", { onOpenNote(link.sourceNoteId) })
-                }
-                Text("Tasks:", style = MaterialTheme.typography.labelMedium)
-                if (noteTasks.isEmpty()) Text("No tasks", style = MaterialTheme.typography.bodySmall)
-                noteTasks.forEach { task ->
-                    val label = (if (task.isCompleted) "☑ " else "☐ ") + task.text
-                    SimpleTextRow(label, { toggleTask(task) })
+            ModalBottomSheet(
+                onDismissRequest = { showLinks = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Links & tasks", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Outgoing", style = MaterialTheme.typography.labelLarge)
+                    if (outgoingLinks.isEmpty()) Text("No outgoing links", style = MaterialTheme.typography.bodySmall)
+                    outgoingLinks.forEach { link ->
+                        val targetId = link.targetNoteId
+                        val label = if (targetId == null) "${link.linkText} (unresolved)" else "${link.linkText} → ${link.targetTitle}"
+                        val onClick = if (targetId == null) { { createNoteFromLink(link.targetTitle); showLinks = false } } else { { showLinks = false; onOpenNote(targetId) } }
+                        SimpleTextRow(label, onClick)
+                    }
+                    Spacer(Modifier.size(12.dp))
+                    Text("Backlinks", style = MaterialTheme.typography.labelLarge)
+                    if (backlinks.isEmpty()) Text("No backlinks", style = MaterialTheme.typography.bodySmall)
+                    backlinks.forEach { link ->
+                        val title = noteTitles.firstOrNull { it.id == link.sourceNoteId }?.title?.ifBlank { link.sourceNoteId } ?: link.sourceNoteId
+                        SimpleTextRow(title, { showLinks = false; onOpenNote(link.sourceNoteId) })
+                    }
+                    Spacer(Modifier.size(12.dp))
+                    Text("Tasks", style = MaterialTheme.typography.labelLarge)
+                    if (noteTasks.isEmpty()) Text("No tasks", style = MaterialTheme.typography.bodySmall)
+                    noteTasks.forEach { task ->
+                        val label = (if (task.isCompleted) "☑ " else "☐ ") + task.text
+                        SimpleTextRow(label, { toggleTask(task) })
+                    }
+                    Spacer(Modifier.size(16.dp))
                 }
             }
-            HorizontalDivider()
         }
         if (wikiQuery != null && mode != EditorMode.Preview) {
             val q = wikiQuery
