@@ -94,6 +94,7 @@ class LibraryViewModel @JvmOverloads constructor(application: Application, priva
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val searchResults: StateFlow<List<SearchResultItem>> = searchQuery
         .debounce(searchDebounceMs)
         .flatMapLatest { query ->

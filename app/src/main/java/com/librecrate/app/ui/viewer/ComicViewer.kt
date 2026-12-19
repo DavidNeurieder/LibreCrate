@@ -285,12 +285,12 @@ private fun decodeCbzEntry(file: File, entryName: String): Bitmap? {
     return try {
         ZipFile(file).use { zip ->
             val entry = zip.getEntry(entryName) ?: return null
-            zip.getInputStream(entry).use { stream ->
+            zip.getInputStream(entry).use outer@{ stream ->
                 val opts = BitmapFactory.Options().apply {
                     inJustDecodeBounds = true
                 }
                 BitmapFactory.decodeStream(stream, null, opts)
-                if (opts.outWidth <= 0 || opts.outHeight <= 0) return@use null
+                if (opts.outWidth <= 0 || opts.outHeight <= 0) return@outer null
                 val sampleSize = calculateSampleSize(opts.outWidth, opts.outHeight, 2048)
                 zip.getInputStream(entry).use { s ->
                     BitmapFactory.decodeStream(s, null, BitmapFactory.Options().apply {

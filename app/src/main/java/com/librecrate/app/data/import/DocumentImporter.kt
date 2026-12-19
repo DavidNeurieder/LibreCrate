@@ -70,8 +70,6 @@ class DocumentImporter(
         }
     }
     suspend fun importNote(title: String, content: String): ImportResult? = withContext(Dispatchers.IO) {
-        val safeName = title.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        val fileName = "$safeName.md"
         val docId = UUID.randomUUID().toString()
         val resultId = vaultRepository.importDocument(
             id = docId, title = title, fileData = content.encodeToByteArray(),

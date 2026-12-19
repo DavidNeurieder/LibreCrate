@@ -675,6 +675,8 @@ fun NoteEditor(
                             settings.useWideViewPort = true
                             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                             webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean = true
+                                @Deprecated("Deprecated in Java")
                                 override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
                             }
                         }

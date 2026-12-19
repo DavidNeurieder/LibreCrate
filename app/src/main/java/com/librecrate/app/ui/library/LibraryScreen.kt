@@ -96,7 +96,6 @@ fun LibraryScreen(
     onImportUrisSelected: (List<Uri>) -> Unit = { viewModel.importDocuments(it) },
 ) {
     val documents by viewModel.documents.collectAsState()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val isLoading by viewModel.isLoading.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val searchResults by viewModel.searchResults.collectAsState()
