@@ -416,6 +416,7 @@ pub fn restore_backup_to_dirs(
         let db_path = database_dir.join("librecrate.db");
         if let Some(db_path) = db_path.to_str() {
             if let Ok(conn) = crate::db::schema::open_encrypted(db_path, &master_key) {
+                let _ = crate::db::schema::migrate_schema(&conn);
                 crate::db::storage::generate_missing_thumbnails(
                     &conn,
                     files_dir,
