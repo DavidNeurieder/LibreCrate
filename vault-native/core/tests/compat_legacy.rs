@@ -70,6 +70,15 @@ fn verify_fixture(container: &[u8], expected_json: &str) {
     let conn = open_encrypted(db_path.to_str().unwrap(), &master_key)
         .expect("fixture DB must open with the recovered key");
 
+    assert_eq!(
+        get_schema_version(&conn).unwrap(),
+        expected["schema_version"].as_i64().unwrap(),
+        "schema version"
+    );
+
+    // Migrate to current schema so current queries can read the legacy DB.
+    vault_native::db::schema::migrate_schema(&conn).expect("migrate legacy fixture db");
+
     let mut rows = list_documents(&conn).unwrap();
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     assert_eq!(rows.len(), expected_docs.len(), "document count");
@@ -92,12 +101,6 @@ fn verify_fixture(container: &[u8], expected_json: &str) {
             "file_size"
         );
     }
-
-    assert_eq!(
-        get_schema_version(&conn).unwrap(),
-        expected["schema_version"].as_i64().unwrap(),
-        "schema version"
-    );
 
     // Attachment bytes must decrypt to exactly the frozen plaintext.
     for exp in expected_docs {
