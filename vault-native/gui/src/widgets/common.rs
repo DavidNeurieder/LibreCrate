@@ -83,12 +83,9 @@ pub fn navbar<'a, Message: 'a + Clone>(
 ) -> Element<'a, Message> {
     let back: iced::Element<'a, Message> = if let Some(msg) = on_back {
         button(
-            row![
-                text("←").size(16),
-                text("Back").size(13),
-            ]
-            .spacing(4)
-            .align_y(iced::Alignment::Center),
+            row![text("←").size(16), text("Back").size(13),]
+                .spacing(4)
+                .align_y(iced::Alignment::Center),
         )
         .on_press(msg)
         .padding(iced::Padding::new(6.0).horizontal(10.0))
@@ -108,8 +105,7 @@ pub fn navbar<'a, Message: 'a + Clone>(
             .wrapping(iced::widget::text::Wrapping::None),
     );
     if let Some(sub) = subtitle {
-        title_col = title_col
-            .push(text(sub).size(12).color(Color::from_rgb(0.6, 0.6, 0.65)));
+        title_col = title_col.push(text(sub).size(12).color(Color::from_rgb(0.6, 0.6, 0.65)));
     }
 
     column![

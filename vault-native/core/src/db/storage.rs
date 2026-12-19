@@ -703,15 +703,8 @@ pub fn toggle_note_task(
         return Ok(false);
     };
     let file_data = new_text.as_bytes().to_vec();
-    let updated = update_document_content(
-        conn,
-        base_dir,
-        id,
-        &file_data,
-        Some(&new_text),
-        None,
-        key,
-    )?;
+    let updated =
+        update_document_content(conn, base_dir, id, &file_data, Some(&new_text), None, key)?;
     Ok(updated)
 }
 
@@ -851,13 +844,41 @@ mod tests {
         std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
         let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
 
-        let id1 = import_document(&conn, tmp.path(), "note-1", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
-        let id2 = import_document(&conn, tmp.path(), "note-2", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
+        let id1 = import_document(
+            &conn,
+            tmp.path(),
+            "note-1",
+            "New Note",
+            b"",
+            "text/markdown",
+            "",
+            "",
+            Some(""),
+            Some(&mk),
+        )
+        .unwrap();
+        let id2 = import_document(
+            &conn,
+            tmp.path(),
+            "note-2",
+            "New Note",
+            b"",
+            "text/markdown",
+            "",
+            "",
+            Some(""),
+            Some(&mk),
+        )
+        .unwrap();
 
         assert_eq!(id1, "note-1");
         assert_eq!(id2, "note-2");
-        assert!(crate::db::queries::get_document(&conn, "note-1").unwrap().is_some());
-        assert!(crate::db::queries::get_document(&conn, "note-2").unwrap().is_some());
+        assert!(crate::db::queries::get_document(&conn, "note-1")
+            .unwrap()
+            .is_some());
+        assert!(crate::db::queries::get_document(&conn, "note-2")
+            .unwrap()
+            .is_some());
     }
 
     #[test]
@@ -868,7 +889,19 @@ mod tests {
         std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
         let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
 
-        let id = import_document(&conn, tmp.path(), "note-1", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
+        let id = import_document(
+            &conn,
+            tmp.path(),
+            "note-1",
+            "New Note",
+            b"",
+            "text/markdown",
+            "",
+            "",
+            Some(""),
+            Some(&mk),
+        )
+        .unwrap();
         assert_eq!(id, "note-1");
 
         let updated = update_document_content(
@@ -879,7 +912,8 @@ mod tests {
             Some("# Hello\n\nSaved text"),
             Some("# Hello\n\nSaved text"),
             Some(&mk),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(updated);
 
         let exported = export_document_file(&conn, tmp.path(), "note-1", Some(&mk)).unwrap();
@@ -894,10 +928,43 @@ mod tests {
         std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
         let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
 
-        import_document(&conn, tmp.path(), "note-1", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
-        import_document(&conn, tmp.path(), "note-2", "New Note", b"", "text/markdown", "", "", Some(""), Some(&mk)).unwrap();
+        import_document(
+            &conn,
+            tmp.path(),
+            "note-1",
+            "New Note",
+            b"",
+            "text/markdown",
+            "",
+            "",
+            Some(""),
+            Some(&mk),
+        )
+        .unwrap();
+        import_document(
+            &conn,
+            tmp.path(),
+            "note-2",
+            "New Note",
+            b"",
+            "text/markdown",
+            "",
+            "",
+            Some(""),
+            Some(&mk),
+        )
+        .unwrap();
 
-        let ok = update_document_content(&conn, tmp.path(), "note-2", b"second note", Some("second note"), None, Some(&mk)).unwrap();
+        let ok = update_document_content(
+            &conn,
+            tmp.path(),
+            "note-2",
+            b"second note",
+            Some("second note"),
+            None,
+            Some(&mk),
+        )
+        .unwrap();
         assert!(ok);
 
         let note2 = export_document_file(&conn, tmp.path(), "note-2", Some(&mk)).unwrap();
@@ -965,7 +1032,6 @@ mod tests {
         assert_eq!(queries::list_documents(&conn).unwrap().len(), 0);
     }
 
-
     #[test]
     fn test_update_document_content_updates_file_hash_and_segments() {
         let mk = (0..32).collect::<Vec<u8>>();
@@ -975,13 +1041,30 @@ mod tests {
         let base = tmp.path();
 
         let id = import_document(
-            &conn, base, "n1", "Note", b"hello", "text/markdown", "", "", Some("hello"), Some(&mk),
-        ).unwrap();
+            &conn,
+            base,
+            "n1",
+            "Note",
+            b"hello",
+            "text/markdown",
+            "",
+            "",
+            Some("hello"),
+            Some(&mk),
+        )
+        .unwrap();
         assert_eq!(id, "n1");
 
         let updated = update_document_content(
-            &conn, base, "n1", b"hello world", Some("hello world"), Some("hello world"), Some(&mk),
-        ).unwrap();
+            &conn,
+            base,
+            "n1",
+            b"hello world",
+            Some("hello world"),
+            Some("hello world"),
+            Some(&mk),
+        )
+        .unwrap();
         assert!(updated);
 
         let exported = export_document_file(&conn, base, "n1", Some(mk.as_slice())).unwrap();
@@ -994,7 +1077,9 @@ mod tests {
         let hits = crate::db::fts::search_document_hits(&conn, "n1", "world", 10).unwrap();
         assert_eq!(hits.len(), 1);
 
-        let missing = update_document_content(&conn, base, "missing", b"x", Some("x"), None, Some(&mk)).unwrap();
+        let missing =
+            update_document_content(&conn, base, "missing", b"x", Some("x"), None, Some(&mk))
+                .unwrap();
         assert!(!missing);
     }
 
@@ -1008,8 +1093,18 @@ mod tests {
 
         let content = "# Note\n\n- [ ] first task\n- [x] done task\nplain line\n".to_string();
         let id = import_document(
-            &conn, base, "n1", "Note", content.as_bytes(), "text/markdown", "", "", Some(&content), Some(&mk),
-        ).unwrap();
+            &conn,
+            base,
+            "n1",
+            "Note",
+            content.as_bytes(),
+            "text/markdown",
+            "",
+            "",
+            Some(&content),
+            Some(&mk),
+        )
+        .unwrap();
         assert_eq!(id, "n1");
 
         // Line 2 is "- [ ] first task".

@@ -1,7 +1,7 @@
 use anyhow::Result;
-use std::path::PathBuf;
 use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
+use std::path::PathBuf;
 
 use crate::commands;
 use crate::session::Session;
@@ -9,9 +9,7 @@ use crate::session::Session;
 pub fn run(vault_dir: PathBuf, password: &str) -> Result<()> {
     let session = Session::open(vault_dir, password)?;
 
-    println!(
-        "\nLibreCrate v0.1.0 — interactive mode\nType 'help' for commands, 'quit' to exit.\n"
-    );
+    println!("\nLibreCrate v0.1.0 — interactive mode\nType 'help' for commands, 'quit' to exit.\n");
 
     let mut rl = DefaultEditor::new()?;
     let _ = rl.load_history(".librecrate_history");
@@ -65,13 +63,23 @@ fn dispatch(session: &Session, line: &str) -> Result<()> {
             if args.len() < 2 {
                 anyhow::bail!("usage: open <name>");
             }
-            commands::open::run(session, commands::open::OpenArgs { name: args[1].clone() })?;
+            commands::open::run(
+                session,
+                commands::open::OpenArgs {
+                    name: args[1].clone(),
+                },
+            )?;
         }
         "delete" => {
             if args.len() < 2 {
                 anyhow::bail!("usage: delete <name>");
             }
-            commands::delete::run(session, commands::delete::DeleteArgs { name: args[1].clone() })?;
+            commands::delete::run(
+                session,
+                commands::delete::DeleteArgs {
+                    name: args[1].clone(),
+                },
+            )?;
         }
         "search" => {
             if args.len() < 2 {
@@ -118,7 +126,10 @@ fn dispatch(session: &Session, line: &str) -> Result<()> {
             println!("Switch to the new vault by restarting LibreCrate.");
         }
         other => {
-            eprintln!("Unknown command: '{}'. Type 'help' for available commands.", other);
+            eprintln!(
+                "Unknown command: '{}'. Type 'help' for available commands.",
+                other
+            );
         }
     }
 
@@ -138,5 +149,3 @@ fn parse_flag_opt(args: &[String], flag: &str) -> Option<String> {
     let pos = args.iter().position(|a| a == flag);
     pos.and_then(|i| args.get(i + 1).cloned())
 }
-
-

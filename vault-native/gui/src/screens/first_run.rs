@@ -1,6 +1,6 @@
 use iced::{
     widget::{button, column, container, row, text, text_input},
-    Element, Task, Length,
+    Element, Length, Task,
 };
 use std::sync::Arc;
 
@@ -10,25 +10,26 @@ use crate::vault::Vault;
 use crate::widgets::common;
 
 fn step_indicator(current: &Step) -> Element<'_, Message> {
-    let steps = [("1. Welcome", Step::Welcome), ("2. Location", Step::ChooseDir), ("3. Password", Step::SetPassword)];
-    let all = steps.iter().fold(
-        row![].spacing(8),
-        |row, (label, step)| {
-            let is_active = step == current;
-            row.push(
-                container(
-                    text(*label)
-                        .size(if is_active { 13 } else { 11 })
-                        .color(if is_active {
-                            iced::Color::from_rgb(0.5, 0.7, 1.0)
-                        } else {
-                            iced::Color::from_rgb(0.5, 0.5, 0.5)
-                        }),
-                )
-                .padding(4),
+    let steps = [
+        ("1. Welcome", Step::Welcome),
+        ("2. Location", Step::ChooseDir),
+        ("3. Password", Step::SetPassword),
+    ];
+    let all = steps.iter().fold(row![].spacing(8), |row, (label, step)| {
+        let is_active = step == current;
+        row.push(
+            container(
+                text(*label)
+                    .size(if is_active { 13 } else { 11 })
+                    .color(if is_active {
+                        iced::Color::from_rgb(0.5, 0.7, 1.0)
+                    } else {
+                        iced::Color::from_rgb(0.5, 0.5, 0.5)
+                    }),
             )
-        },
-    );
+            .padding(4),
+        )
+    });
     all.into()
 }
 
@@ -120,8 +121,8 @@ impl State {
                             tokio::task::spawn_blocking(move || -> Result<Vault, String> {
                                 let path = std::path::Path::new(&dir);
                                 std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
-                                let vault = Vault::create(path, &password)
-                                    .map_err(|e| e.to_string())?;
+                                let vault =
+                                    Vault::create(path, &password).map_err(|e| e.to_string())?;
                                 let mut config = Config::load();
                                 config.vault_dir = Some(path.to_path_buf());
                                 config.save().ok();
@@ -131,12 +132,10 @@ impl State {
                             .map_err(|e| e.to_string())?
                         },
                         |result| match result {
-                            Ok(vault) => crate::app::Message::Navigate(
-                                Navigation::Library(Arc::new(vault)),
-                            ),
-                            Err(e) => {
-                                crate::app::Message::FirstRun(Message::CreationFailed(e))
+                            Ok(vault) => {
+                                crate::app::Message::Navigate(Navigation::Library(Arc::new(vault)))
                             }
+                            Err(e) => crate::app::Message::FirstRun(Message::CreationFailed(e)),
                         },
                     )
                 }
@@ -205,7 +204,9 @@ impl State {
                     Some(Message::Create),
                 ),
                 if let Some(ref err) = self.error {
-                    text(err).color(iced::Color::from_rgb(1.0, 0.3, 0.3)).size(13)
+                    text(err)
+                        .color(iced::Color::from_rgb(1.0, 0.3, 0.3))
+                        .size(13)
                 } else {
                     text("")
                 },
@@ -508,7 +509,9 @@ mod tests {
         state.step = Step::SetPassword;
         let mut ui = iced_test::simulator(state.view());
         ui.click("Password").unwrap();
-        ui.tap_key(iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter));
+        ui.tap_key(iced::keyboard::Key::Named(
+            iced::keyboard::key::Named::Enter,
+        ));
         let msgs: Vec<Message> = ui.into_messages().collect();
         assert!(msgs.contains(&Message::Create));
     }

@@ -166,7 +166,11 @@ pub fn search_with_snippet(conn: &Connection, query: &str) -> Result<Vec<FtsSnip
         }
     }
 
-    results.sort_by(|a, b| a.rank.partial_cmp(&b.rank).unwrap_or(std::cmp::Ordering::Equal));
+    results.sort_by(|a, b| {
+        a.rank
+            .partial_cmp(&b.rank)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     results.truncate(100);
     Ok(results)
 }
@@ -232,7 +236,11 @@ pub fn search_with_all_matches(conn: &Connection, query: &str) -> Result<Vec<Fts
             results.push(r);
         }
     }
-    results.sort_by(|a, b| a.rank.partial_cmp(&b.rank).unwrap_or(std::cmp::Ordering::Equal));
+    results.sort_by(|a, b| {
+        a.rank
+            .partial_cmp(&b.rank)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     results.truncate(100);
     Ok(results)
 }
@@ -687,7 +695,11 @@ pub fn search_library_hits(
         });
     }
 
-    results.sort_by(|a, b| a.rank.partial_cmp(&b.rank).unwrap_or(std::cmp::Ordering::Equal));
+    results.sort_by(|a, b| {
+        a.rank
+            .partial_cmp(&b.rank)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     results.truncate(limit as usize);
     Ok(results)
 }
@@ -922,17 +934,17 @@ mod tests {
                     [SECTION=1]The second chapter mentions a zebra.\n\
                     [SECTION=2]The third chapter has another zebra.\n\
                     [SECTION=3]";
-        let count = backfill_segments_from_text_content(
-            &conn,
-            "epub1",
-            "application/epub+zip",
-            text,
-        )
-        .unwrap();
+        let count =
+            backfill_segments_from_text_content(&conn, "epub1", "application/epub+zip", text)
+                .unwrap();
         assert_eq!(count, 3, "expected one segment per spine item");
 
         let hits = search_document_hits(&conn, "epub1", "zebra", 20).unwrap();
-        assert_eq!(hits.len(), 2, "both sections containing 'zebra' should match");
+        assert_eq!(
+            hits.len(),
+            2,
+            "both sections containing 'zebra' should match"
+        );
         assert_eq!(hits[0].location_kind, "section");
         assert_eq!(hits[0].page_number, Some(2));
         assert_eq!(hits[1].page_number, Some(3));

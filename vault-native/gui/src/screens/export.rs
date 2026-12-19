@@ -1,6 +1,6 @@
 use iced::{
     widget::{button, column, container, row, text},
-    Element, Task, Length,
+    Element, Length, Task,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -138,9 +138,7 @@ impl State {
                 Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || -> Result<(), String> {
-                            let data = vault
-                                .export_backup(&password)
-                                .map_err(|e| e.to_string())?;
+                            let data = vault.export_backup(&password).map_err(|e| e.to_string())?;
                             std::fs::write(&path, &data).map_err(|e| e.to_string())?;
                             Ok(())
                         })
@@ -165,13 +163,14 @@ impl State {
                 self.error = None;
                 Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || -> Result<vault_native::merge::MergeStats, String> {
-                            let data =
-                                std::fs::read(&path).map_err(|e| e.to_string())?;
-                            vault
-                                .merge_backup(&data, &password)
-                                .map_err(|e| e.to_string())
-                        })
+                        tokio::task::spawn_blocking(
+                            move || -> Result<vault_native::merge::MergeStats, String> {
+                                let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+                                vault
+                                    .merge_backup(&data, &password)
+                                    .map_err(|e| e.to_string())
+                            },
+                        )
                         .await
                         .map_err(|e| e.to_string())?
                     },
@@ -184,9 +183,9 @@ impl State {
                 self.backup_password.clear();
                 Task::none()
             }
-            Message::Back => {
-                Task::done(crate::app::Message::Navigate(Navigation::Library(self.vault.clone())))
-            }
+            Message::Back => Task::done(crate::app::Message::Navigate(Navigation::Library(
+                self.vault.clone(),
+            ))),
             Message::ExportDone(result) => {
                 self.progress = None;
                 self.backup_password.clear();
@@ -246,8 +245,12 @@ impl State {
 
             column![
                 text(title).size(16),
-                text(description).size(12).color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
-                text(path_display).size(11).color(iced::Color::from_rgb(0.5, 0.5, 0.5)),
+                text(description)
+                    .size(12)
+                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                text(path_display)
+                    .size(11)
+                    .color(iced::Color::from_rgb(0.5, 0.5, 0.5)),
                 text("Vault password").size(13),
                 common::secure_field(
                     "Enter vault password",
@@ -276,7 +279,8 @@ impl State {
             .into()
         } else {
             column![
-                text("Export your vault to a backup file, or import a backup into your library.").size(14),
+                text("Export your vault to a backup file, or import a backup into your library.")
+                    .size(14),
                 button("Export Backup").on_press(Message::ExportBackup),
                 button("Import Backup").on_press(Message::ImportBackup),
             ]
@@ -312,7 +316,10 @@ impl State {
         ]
         .spacing(0);
 
-        container(content).width(Length::Fill).height(Length::Fill).into()
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 }
 
@@ -436,10 +443,16 @@ mod tests {
             tags_added: 0,
         };
         let task = state.update(Message::ImportDone(Ok(stats)));
-        assert_eq!(state.progress, Some("Import complete — 2 added, 0 updated, 0 conflicts".into()));
+        assert_eq!(
+            state.progress,
+            Some("Import complete — 2 added, 0 updated, 0 conflicts".into())
+        );
         assert!(state.error.is_none());
         assert!(state.backup_password.is_empty());
-        assert!(task.units() > 0, "successful import must emit a navigation task");
+        assert!(
+            task.units() > 0,
+            "successful import must emit a navigation task"
+        );
     }
 
     #[test]
@@ -461,7 +474,9 @@ mod tests {
         assert!(ui.find("Export Backup").is_ok());
         assert!(ui.find("Import Backup").is_ok());
         assert!(ui.find("Back").is_ok());
-        assert!(ui.find("Export your vault to a backup file, or import a backup into your library.").is_ok());
+        assert!(ui
+            .find("Export your vault to a backup file, or import a backup into your library.")
+            .is_ok());
     }
 
     #[test]
@@ -523,7 +538,9 @@ mod tests {
         // ImportBackup triggers a file dialog; simulate the flow by
         // manually setting pending_op as the handler does, then FileSelected
         state.pending_op = Some(PendingOp::Import);
-        let _ = state.update(Message::FileSelected(PathBuf::from("/tmp/backup.librecrate-backup")));
+        let _ = state.update(Message::FileSelected(PathBuf::from(
+            "/tmp/backup.librecrate-backup",
+        )));
         assert_eq!(state.pending_op, Some(PendingOp::Import));
     }
 
@@ -532,7 +549,9 @@ mod tests {
         let vault = make_test_vault();
         let mut state = State::new(vault);
         state.pending_op = Some(PendingOp::Export);
-        let _ = state.update(Message::FileSelected(PathBuf::from("/tmp/backup.librecrate-backup")));
+        let _ = state.update(Message::FileSelected(PathBuf::from(
+            "/tmp/backup.librecrate-backup",
+        )));
         assert_eq!(state.pending_op, Some(PendingOp::Export));
     }
 
@@ -576,7 +595,9 @@ mod tests {
         state.pending_op = Some(PendingOp::Export);
         let mut ui = iced_test::simulator(state.view());
         ui.click("Enter vault password").unwrap();
-        ui.tap_key(iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter));
+        ui.tap_key(iced::keyboard::Key::Named(
+            iced::keyboard::key::Named::Enter,
+        ));
         let msgs: Vec<Message> = ui.into_messages().collect();
         assert!(msgs.contains(&Message::ConfirmExport));
     }
@@ -589,7 +610,9 @@ mod tests {
         state.pending_op = Some(PendingOp::Import);
         let mut ui = iced_test::simulator(state.view());
         ui.click("Enter vault password").unwrap();
-        ui.tap_key(iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter));
+        ui.tap_key(iced::keyboard::Key::Named(
+            iced::keyboard::key::Named::Enter,
+        ));
         let msgs: Vec<Message> = ui.into_messages().collect();
         assert!(msgs.contains(&Message::ConfirmImport));
     }

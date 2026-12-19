@@ -14,10 +14,7 @@ impl Session {
     /// Open an existing vault. Derives the master key once and validates the vault.
     pub fn open(vault_dir: PathBuf, password: &str) -> anyhow::Result<Self> {
         if !vault_dir.join("databases").join("librecrate.db").exists() {
-            anyhow::bail!(
-                "no vault found at {}",
-                vault_dir.display()
-            );
+            anyhow::bail!("no vault found at {}", vault_dir.display());
         }
         let master_key = util::resolve_master_key(&vault_dir, password)?;
         Ok(Self {
@@ -31,7 +28,9 @@ impl Session {
     pub fn open_db(&self) -> anyhow::Result<rusqlite::Connection> {
         let db_path = self.db_path();
         let conn = vault_native::db::schema::open_encrypted(
-            db_path.to_str().ok_or_else(|| anyhow::anyhow!("invalid vault path"))?,
+            db_path
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("invalid vault path"))?,
             &self.master_key,
         )?;
         Ok(conn)
@@ -41,6 +40,4 @@ impl Session {
     pub fn db_path(&self) -> PathBuf {
         self.vault_dir.join("databases").join("librecrate.db")
     }
-
-
 }

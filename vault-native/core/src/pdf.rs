@@ -170,7 +170,12 @@ impl PdfHandle {
     }
 
     /// Find text matches on a page, returning bounding rectangles in PDF page coordinates.
-    pub fn search_page(&self, page_index: i32, needle: String, hit_max: i32) -> Result<Vec<PdfRect>, PdfError> {
+    pub fn search_page(
+        &self,
+        page_index: i32,
+        needle: String,
+        hit_max: i32,
+    ) -> Result<Vec<PdfRect>, PdfError> {
         let guard = self.doc.lock().map_err(|_| PdfError::LockFailed)?;
         let page = guard
             .0

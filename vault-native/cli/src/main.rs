@@ -116,7 +116,7 @@ struct RestoreOneShot {
 }
 
 fn prompt_password() -> anyhow::Result<String> {
-    use std::io::{self, Write, IsTerminal};
+    use std::io::{self, IsTerminal, Write};
     eprint!("Password: ");
     io::stderr().flush()?;
     if io::stdin().is_terminal() {
@@ -181,7 +181,12 @@ fn main() -> anyhow::Result<()> {
         Commands::Backup(args) => {
             let password = resolve_password(args.password)?;
             let session = Session::open(args.dir, &password)?;
-            commands::backup::run(&session, commands::backup::BackupArgs { output: args.output })
+            commands::backup::run(
+                &session,
+                commands::backup::BackupArgs {
+                    output: args.output,
+                },
+            )
         }
         Commands::Restore(args) => {
             let password = resolve_password(args.password)?;
@@ -195,7 +200,9 @@ fn main() -> anyhow::Result<()> {
             )
         }
         Commands::Repl(args) => {
-            let dir = args.dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let dir = args
+                .dir
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             let password = resolve_password(args.password)?;
             repl::run(dir, &password)
         }

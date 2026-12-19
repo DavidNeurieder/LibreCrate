@@ -1,6 +1,6 @@
 use iced::{
     widget::{button, column, container, text},
-    Element, Task, Length,
+    Element, Length, Task,
 };
 use std::sync::Arc;
 
@@ -75,7 +75,9 @@ impl State {
                 }
                 Task::none()
             }
-            Message::Back => Task::done(crate::app::Message::Navigate(Navigation::Library(self.vault.clone()))),
+            Message::Back => Task::done(crate::app::Message::Navigate(Navigation::Library(
+                self.vault.clone(),
+            ))),
         }
     }
 
@@ -110,12 +112,16 @@ impl State {
                         Some(Message::ChangePassword),
                     ),
                     if let Some(ref err) = self.error {
-                        text(err).color(iced::Color::from_rgb(1.0, 0.3, 0.3)).size(13)
+                        text(err)
+                            .color(iced::Color::from_rgb(1.0, 0.3, 0.3))
+                            .size(13)
                     } else {
                         text("")
                     },
                     if let Some(ref suc) = self.success {
-                        text(suc).color(iced::Color::from_rgb(0.3, 0.8, 0.4)).size(13)
+                        text(suc)
+                            .color(iced::Color::from_rgb(0.3, 0.8, 0.4))
+                            .size(13)
                     } else {
                         text("")
                     },
@@ -129,7 +135,10 @@ impl State {
         ]
         .spacing(0);
 
-        container(content).width(Length::Fill).height(Length::Fill).into()
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 }
 
@@ -317,7 +326,9 @@ mod tests {
         let state = State::new(vault);
         let mut ui = iced_test::simulator(state.view());
         ui.click("Confirm new password").unwrap();
-        ui.tap_key(iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter));
+        ui.tap_key(iced::keyboard::Key::Named(
+            iced::keyboard::key::Named::Enter,
+        ));
         let msgs: Vec<Message> = ui.into_messages().collect();
         assert!(msgs.contains(&Message::ChangePassword));
     }

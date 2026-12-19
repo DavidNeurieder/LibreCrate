@@ -20,7 +20,9 @@ pub fn run(args: InitArgs) -> anyhow::Result<()> {
     if let Some(ref src) = args.from {
         let db_path = args.dir.join("databases").join("librecrate.db");
         let conn = vault_native::db::schema::open_encrypted(
-            db_path.to_str().ok_or_else(|| anyhow::anyhow!("invalid vault path"))?,
+            db_path
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("invalid vault path"))?,
             &mk,
         )?;
 
@@ -52,7 +54,11 @@ pub fn run(args: InitArgs) -> anyhow::Result<()> {
     }
 
     if doc_count > 0 {
-        println!("Vault created at {} ({} documents)", args.dir.display(), doc_count);
+        println!(
+            "Vault created at {} ({} documents)",
+            args.dir.display(),
+            doc_count
+        );
     } else {
         println!("Vault created at {}", args.dir.display());
     }

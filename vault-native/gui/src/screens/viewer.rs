@@ -1,4 +1,7 @@
-use iced::widget::{button, column, container, image, operation, row, scrollable, text, text_input, Column, Row, Scrollable, Space};
+use iced::widget::{
+    button, column, container, image, operation, row, scrollable, text, text_input, Column, Row,
+    Scrollable, Space,
+};
 use iced::{Background, Border, Color, Element, Length, Task};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -168,7 +171,12 @@ fn subtitle_for(doc: &DocumentRow, page_count: usize) -> String {
     )
 }
 
-fn zoom_center_target(anchor_exact: f32, offset_within_anchor: f32, ratio: f32, viewport_visible: f32) -> f32 {
+fn zoom_center_target(
+    anchor_exact: f32,
+    offset_within_anchor: f32,
+    ratio: f32,
+    viewport_visible: f32,
+) -> f32 {
     anchor_exact + offset_within_anchor * ratio - viewport_visible / 2.0
 }
 
@@ -177,7 +185,9 @@ fn render_page(handle: &PdfHandle, index: usize, width: i32) -> Result<RenderedP
         data,
         width: w,
         height: h,
-    } = handle.render_page(index as i32, width).map_err(|e| e.to_string())?;
+    } = handle
+        .render_page(index as i32, width)
+        .map_err(|e| e.to_string())?;
     Ok(RenderedPage {
         index,
         data,
@@ -206,8 +216,8 @@ fn load_document(vault: &Vault, doc: &DocumentRow) -> Result<LoadedDoc, String> 
     let tmp_path = tmp_dir.path().join(&doc.file_name);
     std::fs::write(&tmp_path, &data).map_err(|e| e.to_string())?;
 
-    let handle = PdfHandle::open(tmp_path.to_str().unwrap_or("").to_string())
-        .map_err(|e| e.to_string())?;
+    let handle =
+        PdfHandle::open(tmp_path.to_str().unwrap_or("").to_string()).map_err(|e| e.to_string())?;
     let page_count = handle.page_count().map_err(|e| e.to_string())?;
     if page_count <= 0 {
         return Err("This PDF has no pages".to_string());
@@ -253,7 +263,11 @@ impl State {
         (state, task)
     }
 
-    pub fn new_at(doc: DocumentRow, vault: Arc<Vault>, page: usize) -> (Self, Task<crate::app::Message>) {
+    pub fn new_at(
+        doc: DocumentRow,
+        vault: Arc<Vault>,
+        page: usize,
+    ) -> (Self, Task<crate::app::Message>) {
         let mut state = Self::base(doc, vault);
         state.restore = Some(JumpTarget {
             page,
@@ -491,7 +505,9 @@ impl State {
                     }
                 }
                 let bottom_page = self.page_at_y(y + visible);
-                let target_limit = bottom_page.saturating_add(PRELOAD_BATCH).min(self.page_count);
+                let target_limit = bottom_page
+                    .saturating_add(PRELOAD_BATCH)
+                    .min(self.page_count);
                 if target_limit > self.render_limit {
                     self.render_limit = target_limit;
                 }
@@ -613,7 +629,12 @@ impl State {
     }
 
     fn next_render_task(&mut self) -> Option<Task<crate::app::Message>> {
-        if self.rendering || self.measuring || self.handle.is_none() || self.loading || self.page_count == 0 {
+        if self.rendering
+            || self.measuring
+            || self.handle.is_none()
+            || self.loading
+            || self.page_count == 0
+        {
             return None;
         }
         let center = self.page_at_y(self.viewport_y + self.viewport_visible / 2.0);
@@ -876,7 +897,11 @@ impl State {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let navbar = common::navbar(&self.doc.title, self.header_subtitle.clone(), Some(Message::Back));
+        let navbar = common::navbar(
+            &self.doc.title,
+            self.header_subtitle.clone(),
+            Some(Message::Back),
+        );
 
         let body: Element<'_, Message> = if self.loading {
             container(text("Opening document…").size(16))
@@ -956,9 +981,8 @@ impl State {
             .align_y(iced::Alignment::Center)
             .width(Length::Fill);
 
-        let toolbar_bar = common::elevated_bar(
-            toolbar.padding(iced::Padding::new(8.0).left(16.0).right(16.0)),
-        );
+        let toolbar_bar =
+            common::elevated_bar(toolbar.padding(iced::Padding::new(8.0).left(16.0).right(16.0)));
 
         let muted = Color::from_rgb(0.6, 0.6, 0.65);
         let status: Element<'_, Message> = if self.searching {
@@ -1013,7 +1037,11 @@ impl State {
 
         let mut col = Column::new()
             .spacing(PAGE_GAP * self.zoom)
-            .padding(iced::Padding::new(0.0).top(PAD_TOP * self.zoom).bottom(PAD_BOTTOM * self.zoom))
+            .padding(
+                iced::Padding::new(0.0)
+                    .top(PAD_TOP * self.zoom)
+                    .bottom(PAD_BOTTOM * self.zoom),
+            )
             .width(Length::Fixed(page_width));
 
         let avg_h = self.avg_page_height();
@@ -1029,18 +1057,16 @@ impl State {
                 );
                 continue;
             };
-            let img = image::Image::new(handle.clone())
-                .width(page_width);
+            let img = image::Image::new(handle.clone()).width(page_width);
             col = col.push(if current == Some(i) {
-                container(img)
-                    .style(|_| container::Style {
-                        border: iced::Border {
-                            color: iced::Color::from_rgb(0.3, 0.6, 1.0),
-                            width: 2.0,
-                            ..Default::default()
-                        },
+                container(img).style(|_| container::Style {
+                    border: iced::Border {
+                        color: iced::Color::from_rgb(0.3, 0.6, 1.0),
+                        width: 2.0,
                         ..Default::default()
-                    })
+                    },
+                    ..Default::default()
+                })
             } else {
                 container(img)
             });
@@ -1122,7 +1148,10 @@ mod tests {
         assert!(loaded.first.width > 0 && loaded.first.height > 0);
 
         let text = loaded.handle.extract_text(0).unwrap();
-        assert!(text.contains("LibreCrateMiniEpub"), "epub text was: {text:?}");
+        assert!(
+            text.contains("LibreCrateMiniEpub"),
+            "epub text was: {text:?}"
+        );
 
         let non_white = loaded
             .first
@@ -1130,7 +1159,10 @@ mod tests {
             .chunks(4)
             .filter(|p| **p != [255, 255, 255, 255])
             .count();
-        assert!(non_white > 0, "epub page rendered blank (font source issue?)");
+        assert!(
+            non_white > 0,
+            "epub page rendered blank (font source issue?)"
+        );
     }
 
     #[test]
@@ -1144,7 +1176,10 @@ mod tests {
         assert!(loaded.first.width > 0 && loaded.first.height > 0);
 
         let text = loaded.handle.extract_text(0).unwrap();
-        assert!(text.contains("LibreCrateMiniEpub"), "epub text was: {text:?}");
+        assert!(
+            text.contains("LibreCrateMiniEpub"),
+            "epub text was: {text:?}"
+        );
     }
 
     #[test]
@@ -1167,7 +1202,10 @@ mod tests {
         let loaded = load_document(&vault, &doc).unwrap();
         assert!(loaded.page_count > 0);
         let text = loaded.handle.extract_text(0).unwrap();
-        assert!(text.contains("LibreCrateMiniEpub"), "fb2 text was: {text:?}");
+        assert!(
+            text.contains("LibreCrateMiniEpub"),
+            "fb2 text was: {text:?}"
+        );
     }
 
     #[test]
@@ -1295,7 +1333,10 @@ mod tests {
         assert_eq!(state.pending_jump, None);
         for (before, after) in heights_before.iter().zip(state.heights.iter()) {
             let after = after.unwrap();
-            assert!((after - before * ratio).abs() < 0.5, "heights should scale with zoom");
+            assert!(
+                (after - before * ratio).abs() < 0.5,
+                "heights should scale with zoom"
+            );
         }
         let new_exact = state.exact_offset_of(anchor);
         let target = zoom_center_target(new_exact, offset_within_anchor, ratio, 600.0);
@@ -1326,10 +1367,17 @@ mod tests {
 
         let y2 = state.exact_offset_of(2);
         let expected_y2 = PAD_TOP + state.heights[0].unwrap() + PAGE_GAP + avg + PAGE_GAP;
-        assert!((y2 - expected_y2).abs() < 0.5, "gap height must be estimated, not zero");
+        assert!(
+            (y2 - expected_y2).abs() < 0.5,
+            "gap height must be estimated, not zero"
+        );
 
         let y1_mid = PAD_TOP + state.heights[0].unwrap() + PAGE_GAP + avg * 0.5;
-        assert_eq!(state.page_at_y(y1_mid), 1, "page_at_y must locate pages across gaps");
+        assert_eq!(
+            state.page_at_y(y1_mid),
+            1,
+            "page_at_y must locate pages across gaps"
+        );
         assert_eq!(state.page_at_y(y2), 2);
         assert_eq!(state.page_at_y(0.0), 0);
 
@@ -1351,7 +1399,10 @@ mod tests {
         state.heights[1] = None;
         let y2 = state.exact_offset_of(2);
         let _ = state.update(Message::ViewportChanged(y2, 600.0));
-        assert_eq!(state.current_page, 2, "current page must be found across gaps");
+        assert_eq!(
+            state.current_page, 2,
+            "current page must be found across gaps"
+        );
 
         let center_old = y2 + 300.0;
         let anchor = state.page_at_y(center_old);
@@ -1369,7 +1420,9 @@ mod tests {
         let ratio = state.zoom / 1.0;
         assert!((ratio - 0.75).abs() < 1e-5);
         assert!(state.pages.is_empty());
-        assert!(state.heights[0].is_some() && state.heights[1].is_none() && state.heights[2].is_some());
+        assert!(
+            state.heights[0].is_some() && state.heights[1].is_none() && state.heights[2].is_some()
+        );
         assert_eq!(state.pending_jump, None);
         assert!((state.heights[0].unwrap() - heights_before[0] * ratio).abs() < 0.5);
         assert!((state.heights[2].unwrap() - heights_before[1] * ratio).abs() < 0.5);
@@ -1679,7 +1732,10 @@ mod tests {
             if let Some(y) = target {
                 let mut op = operation::scrollable::scroll_to::<()>(
                     state.scroll_id.clone(),
-                    scrollable::AbsoluteOffset { x: None, y: Some(y) },
+                    scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(y),
+                    },
                 );
                 ui.operate(renderer, &mut op);
             }
@@ -1744,7 +1800,8 @@ mod tests {
             );
             render_all(&mut state);
 
-            let (applied, visible, cache_kept) = drive(&mut state, &mut renderer, size, cache, Some(target));
+            let (applied, visible, cache_kept) =
+                drive(&mut state, &mut renderer, size, cache, Some(target));
             cache = cache_kept;
             let expected_center = center_before * ratio;
             let actual_center = applied + visible / 2.0;
@@ -1818,7 +1875,10 @@ mod tests {
             if let Some(y) = target {
                 let mut op = operation::scrollable::scroll_to::<()>(
                     state.scroll_id.clone(),
-                    scrollable::AbsoluteOffset { x: None, y: Some(y) },
+                    scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(y),
+                    },
                 );
                 ui.operate(renderer, &mut op);
             }
@@ -1867,9 +1927,12 @@ mod tests {
             "arrow down: expected {down}, got {applied}"
         );
 
-        let page_down = state.scroll_target(state.viewport_y + state.viewport_visible).unwrap();
+        let page_down = state
+            .scroll_target(state.viewport_y + state.viewport_visible)
+            .unwrap();
         let _ = state.update(Message::ScrollPage(1));
-        let (applied, _, cache_kept) = drive(&mut state, &mut renderer, size, cache, Some(page_down));
+        let (applied, _, cache_kept) =
+            drive(&mut state, &mut renderer, size, cache, Some(page_down));
         cache = cache_kept;
         assert!(
             (applied - page_down).abs() < 1.0,
@@ -1877,9 +1940,12 @@ mod tests {
         );
         assert_eq!(state.current_page, state.page_at_y(state.viewport_y));
 
-        let page_up = state.scroll_target(state.viewport_y - state.viewport_visible).unwrap();
+        let page_up = state
+            .scroll_target(state.viewport_y - state.viewport_visible)
+            .unwrap();
         let _ = state.update(Message::ScrollPage(-1));
-        let (applied, _, _cache_kept) = drive(&mut state, &mut renderer, size, cache, Some(page_up));
+        let (applied, _, _cache_kept) =
+            drive(&mut state, &mut renderer, size, cache, Some(page_up));
         assert!(
             (applied - page_up).abs() < 1.0,
             "page up: expected {page_up}, got {applied}"
@@ -1902,12 +1968,13 @@ mod tests {
             .map(|i| render_page(&handle, i, target_width(1.25)).unwrap().height as f32)
             .collect();
         eprintln!("actual@1.25 = {actual:?}");
-        let deltas: Vec<f32> = actual.iter().zip(scaled.iter()).map(|(a, s)| a - s).collect();
+        let deltas: Vec<f32> = actual
+            .iter()
+            .zip(scaled.iter())
+            .map(|(a, s)| a - s)
+            .collect();
         eprintln!("delta = {deltas:?}");
-        eprintln!(
-            "cumulative below page 2 = {}",
-            deltas.iter().sum::<f32>()
-        );
+        eprintln!("cumulative below page 2 = {}", deltas.iter().sum::<f32>());
 
         let scaled_out: Vec<f32> = h100.iter().map(|h| h * 0.75).collect();
         let actual_out: Vec<f32> = (0..state.page_count)

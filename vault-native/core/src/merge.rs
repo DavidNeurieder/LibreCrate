@@ -284,12 +284,8 @@ fn copy_text_content(
                 |row| row.get(0),
             )
             .unwrap_or_default();
-        let _ = crate::db::fts::backfill_segments_from_text_content(
-            current_conn,
-            doc_id,
-            &mime,
-            &text,
-        );
+        let _ =
+            crate::db::fts::backfill_segments_from_text_content(current_conn, doc_id, &mime, &text);
     }
     Ok(())
 }

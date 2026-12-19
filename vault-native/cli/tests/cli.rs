@@ -37,7 +37,13 @@ fn init(dir: &Path, pw: &str) {
 }
 
 fn imp(dir: &Path, pw: &str, file: &Path) -> String {
-    let (ok, out, e) = cmd(&["import", dir.to_str().unwrap(), "-p", pw, file.to_str().unwrap()]);
+    let (ok, out, e) = cmd(&[
+        "import",
+        dir.to_str().unwrap(),
+        "-p",
+        pw,
+        file.to_str().unwrap(),
+    ]);
     assert!(ok, "import failed: {}", e);
     out
 }
@@ -50,7 +56,13 @@ fn list(dir: &Path, pw: &str) -> String {
 
 fn first_name(dir: &Path, pw: &str) -> String {
     let out = list(dir, pw);
-    out.lines().nth(1).unwrap().split_whitespace().next().unwrap().to_string()
+    out.lines()
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string()
 }
 
 #[test]
@@ -58,7 +70,11 @@ fn test_init_empty_vault() {
     let d = v();
     let (ok, out, _) = cmd(&["init", d.path().to_str().unwrap(), "-p", "test"]);
     assert!(ok);
-    assert!(d.path().join("encryption").join("wrapped_master_key").exists());
+    assert!(d
+        .path()
+        .join("encryption")
+        .join("wrapped_master_key")
+        .exists());
     assert!(d.path().join("encryption").join("salt").exists());
     assert!(d.path().join("databases").join("librecrate.db").exists());
     assert!(out.contains("Vault created at"));
@@ -69,8 +85,12 @@ fn test_init_with_source() {
     let src = sample(&[("a.txt", "hello"), ("b.txt", "world")]);
     let d = v();
     let (ok, out, _) = cmd(&[
-        "init", d.path().to_str().unwrap(), "-p", "test",
-        "--from", src.path().to_str().unwrap(),
+        "init",
+        d.path().to_str().unwrap(),
+        "-p",
+        "test",
+        "--from",
+        src.path().to_str().unwrap(),
     ]);
     assert!(ok);
     assert!(out.contains("2 documents"));
@@ -78,11 +98,19 @@ fn test_init_with_source() {
 
 #[test]
 fn test_init_with_nested_source() {
-    let src = sample(&[("a.txt", "root"), ("sub/b.txt", "nested"), ("sub/deep/c.txt", "deep")]);
+    let src = sample(&[
+        ("a.txt", "root"),
+        ("sub/b.txt", "nested"),
+        ("sub/deep/c.txt", "deep"),
+    ]);
     let d = v();
     let (ok, out, _) = cmd(&[
-        "init", d.path().to_str().unwrap(), "-p", "pw",
-        "--from", src.path().to_str().unwrap(),
+        "init",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "--from",
+        src.path().to_str().unwrap(),
     ]);
     assert!(ok);
     assert!(out.contains("3 documents"));
@@ -110,7 +138,10 @@ fn test_import_multiple_files() {
     let f3 = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(f3.path(), b"three").unwrap();
     let (ok, out, _) = cmd(&[
-        "import", d.path().to_str().unwrap(), "-p", "pw",
+        "import",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
         f1.path().to_str().unwrap(),
         f2.path().to_str().unwrap(),
         f3.path().to_str().unwrap(),
@@ -139,7 +170,10 @@ fn test_import_detects_mime() {
         ("doc.pdf", "%PDF-1.4 fake"),
     ]);
     let (ok, _, _) = cmd(&[
-        "import", d.path().to_str().unwrap(), "-p", "pw",
+        "import",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
         src.path().join("readme.txt").to_str().unwrap(),
         src.path().join("image.png").to_str().unwrap(),
         src.path().join("doc.pdf").to_str().unwrap(),
@@ -148,7 +182,11 @@ fn test_import_detects_mime() {
     let l = list(d.path(), "pw");
     assert!(l.contains("text/plain"), "expected text/plain: {}", l);
     assert!(l.contains("image/png"), "expected image/png: {}", l);
-    assert!(l.contains("application/pdf"), "expected application/pdf: {}", l);
+    assert!(
+        l.contains("application/pdf"),
+        "expected application/pdf: {}",
+        l
+    );
 }
 
 #[test]
@@ -156,7 +194,10 @@ fn test_import_nonexistent_file_fails() {
     let d = v();
     init(d.path(), "pw");
     let (ok, _, e) = cmd(&[
-        "import", d.path().to_str().unwrap(), "-p", "pw",
+        "import",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
         "/nonexistent/file.txt",
     ]);
     assert!(!ok);
@@ -207,15 +248,16 @@ fn test_search_finds_content() {
         ("nums.txt", "one two three four five"),
     ]);
     let (ok, _, _) = cmd(&[
-        "import", d.path().to_str().unwrap(), "-p", "pw",
+        "import",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
         src.path().join("lorem.txt").to_str().unwrap(),
         src.path().join("fox.txt").to_str().unwrap(),
         src.path().join("nums.txt").to_str().unwrap(),
     ]);
     assert!(ok);
-    let (ok, out, _) = cmd(&[
-        "search", d.path().to_str().unwrap(), "-p", "pw", "fox",
-    ]);
+    let (ok, out, _) = cmd(&["search", d.path().to_str().unwrap(), "-p", "pw", "fox"]);
     assert!(ok);
     assert!(out.contains("Results (1):"), "got: {}", out);
     assert!(out.contains("fox.txt"), "got: {}", out);
@@ -231,14 +273,21 @@ fn test_search_multiple_results() {
         ("c.txt", "no match here at all"),
     ]);
     let (ok, _, _) = cmd(&[
-        "import", d.path().to_str().unwrap(), "-p", "pw",
+        "import",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
         src.path().join("a.txt").to_str().unwrap(),
         src.path().join("b.txt").to_str().unwrap(),
         src.path().join("c.txt").to_str().unwrap(),
     ]);
     assert!(ok);
     let (ok, out, _) = cmd(&[
-        "search", d.path().to_str().unwrap(), "-p", "pw", "algorithm",
+        "search",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "algorithm",
     ]);
     assert!(ok);
     assert!(out.contains("Results (2):"), "got: {}", out);
@@ -251,7 +300,11 @@ fn test_search_no_results() {
     let src = sample(&[("a.txt", "hello world")]);
     imp(d.path(), "pw", &src.path().join("a.txt"));
     let (ok, out, _) = cmd(&[
-        "search", d.path().to_str().unwrap(), "-p", "pw", "zzzznotfound",
+        "search",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "zzzznotfound",
     ]);
     assert!(ok);
     assert!(out.contains("No results found"), "got: {}", out);
@@ -266,7 +319,10 @@ fn test_backup_restore_roundtrip() {
     init(a.path(), "pw");
     let src = sample(&[("doc_a.txt", "content A"), ("doc_b.txt", "content B")]);
     let (ok, _, _) = cmd(&[
-        "import", a.path().to_str().unwrap(), "-p", "pw",
+        "import",
+        a.path().to_str().unwrap(),
+        "-p",
+        "pw",
         src.path().join("doc_a.txt").to_str().unwrap(),
         src.path().join("doc_b.txt").to_str().unwrap(),
     ]);
@@ -274,8 +330,12 @@ fn test_backup_restore_roundtrip() {
     assert!(list(a.path(), "pw").contains("Documents (2):"));
 
     let (ok, out, _) = cmd(&[
-        "backup", a.path().to_str().unwrap(), "-p", "pw",
-        "-o", bf.path().to_str().unwrap(),
+        "backup",
+        a.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "-o",
+        bf.path().to_str().unwrap(),
     ]);
     assert!(ok);
     assert!(out.contains("Backup exported"));
@@ -283,7 +343,10 @@ fn test_backup_restore_roundtrip() {
 
     init(b.path(), "pw");
     let (ok, out, _) = cmd(&[
-        "restore", b.path().to_str().unwrap(), "-p", "pw",
+        "restore",
+        b.path().to_str().unwrap(),
+        "-p",
+        "pw",
         bf.path().to_str().unwrap(),
     ]);
     assert!(ok);
@@ -309,18 +372,31 @@ fn test_restore_merges_not_replaces() {
     let sb = sample(&[("from_b.txt", "from vault B")]);
     imp(b.path(), "pw", &sb.path().join("from_b.txt"));
 
-    cmd(&["backup", a.path().to_str().unwrap(), "-p", "pw",
-        "-o", bf.path().to_str().unwrap()]);
+    cmd(&[
+        "backup",
+        a.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "-o",
+        bf.path().to_str().unwrap(),
+    ]);
 
     let (ok, out, _) = cmd(&[
-        "restore", b.path().to_str().unwrap(), "-p", "pw",
+        "restore",
+        b.path().to_str().unwrap(),
+        "-p",
+        "pw",
         bf.path().to_str().unwrap(),
     ]);
     assert!(ok);
     assert!(out.contains("docs added: 1"), "got: {}", out);
 
     let l = list(b.path(), "pw");
-    assert!(l.contains("Documents (2):"), "merge should keep both: {}", l);
+    assert!(
+        l.contains("Documents (2):"),
+        "merge should keep both: {}",
+        l
+    );
     assert!(l.contains("from_a.txt"), "got: {}", l);
     assert!(l.contains("from_b.txt"), "got: {}", l);
 }
@@ -337,16 +413,30 @@ fn test_restore_different_backup_password() {
     let src = sample(&[("doc.txt", "content")]);
     imp(a.path(), "pass_a", &src.path().join("doc.txt"));
 
-    cmd(&["backup", a.path().to_str().unwrap(), "-p", "pass_a",
-        "-o", bf.path().to_str().unwrap()]);
+    cmd(&[
+        "backup",
+        a.path().to_str().unwrap(),
+        "-p",
+        "pass_a",
+        "-o",
+        bf.path().to_str().unwrap(),
+    ]);
 
     init(b.path(), "pass_b");
     let (ok, _, _) = cmd(&[
-        "restore", b.path().to_str().unwrap(), "-p", "pass_b",
-        bf.path().to_str().unwrap(), "-P", "pass_a",
+        "restore",
+        b.path().to_str().unwrap(),
+        "-p",
+        "pass_b",
+        bf.path().to_str().unwrap(),
+        "-P",
+        "pass_a",
     ]);
     // Different passwords fail because merge derives backup master key with vault password
-    assert!(!ok, "restore with different passwords should currently fail");
+    assert!(
+        !ok,
+        "restore with different passwords should currently fail"
+    );
 }
 
 #[test]
@@ -358,13 +448,24 @@ fn test_restore_wrong_backup_password_fails() {
     init(a.path(), "pw");
     let src = sample(&[("doc.txt", "content")]);
     imp(a.path(), "pw", &src.path().join("doc.txt"));
-    cmd(&["backup", a.path().to_str().unwrap(), "-p", "pw",
-        "-o", bf.path().to_str().unwrap()]);
+    cmd(&[
+        "backup",
+        a.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "-o",
+        bf.path().to_str().unwrap(),
+    ]);
 
     init(b.path(), "pw");
     let (ok, _, e) = cmd(&[
-        "restore", b.path().to_str().unwrap(), "-p", "pw",
-        bf.path().to_str().unwrap(), "-P", "wrong",
+        "restore",
+        b.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        bf.path().to_str().unwrap(),
+        "-P",
+        "wrong",
     ]);
     assert!(!ok);
     assert!(e.contains("AuthenticationFailed") || e.contains("Error"));
@@ -376,8 +477,12 @@ fn test_backup_wrong_password() {
     let bf = tempfile::NamedTempFile::new().unwrap();
     init(d.path(), "correct");
     let (ok, _, e) = cmd(&[
-        "backup", d.path().to_str().unwrap(), "-p", "wrong",
-        "-o", bf.path().to_str().unwrap(),
+        "backup",
+        d.path().to_str().unwrap(),
+        "-p",
+        "wrong",
+        "-o",
+        bf.path().to_str().unwrap(),
     ]);
     assert!(!ok);
     assert!(e.contains("AuthenticationFailed") || e.contains("Wrong password"));
@@ -399,7 +504,13 @@ fn test_open_document() {
 fn test_open_nonexistent_fails() {
     let d = v();
     init(d.path(), "pw");
-    let (ok, _, e) = cmd(&["open", d.path().to_str().unwrap(), "-p", "pw", "no_such_file.txt"]);
+    let (ok, _, e) = cmd(&[
+        "open",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "no_such_file.txt",
+    ]);
     assert!(!ok);
     assert!(e.contains("No document matching"));
 }
@@ -422,7 +533,13 @@ fn test_delete_document() {
 fn test_delete_nonexistent_fails() {
     let d = v();
     init(d.path(), "pw");
-    let (ok, _, e) = cmd(&["delete", d.path().to_str().unwrap(), "-p", "pw", "bad_file.txt"]);
+    let (ok, _, e) = cmd(&[
+        "delete",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "bad_file.txt",
+    ]);
     assert!(!ok);
     assert!(e.contains("No document matching"));
 }
@@ -452,10 +569,16 @@ fn test_full_workflow() {
     init(vault.path(), "s3cret");
     let src = sample(&[
         ("alice.txt", "Alice was beginning to get very tired"),
-        ("bob.txt", "Bob had a little lamb whose fleece was white as snow"),
+        (
+            "bob.txt",
+            "Bob had a little lamb whose fleece was white as snow",
+        ),
     ]);
     let (ok, _, _) = cmd(&[
-        "import", vault.path().to_str().unwrap(), "-p", "s3cret",
+        "import",
+        vault.path().to_str().unwrap(),
+        "-p",
+        "s3cret",
         src.path().join("alice.txt").to_str().unwrap(),
         src.path().join("bob.txt").to_str().unwrap(),
     ]);
@@ -469,15 +592,23 @@ fn test_full_workflow() {
 
     // Search finds content
     let (ok, out, _) = cmd(&[
-        "search", vault.path().to_str().unwrap(), "-p", "s3cret", "fleece",
+        "search",
+        vault.path().to_str().unwrap(),
+        "-p",
+        "s3cret",
+        "fleece",
     ]);
     assert!(ok);
     assert!(out.contains("bob.txt"), "search: {}", out);
 
     // Backup
     let (ok, out, _) = cmd(&[
-        "backup", vault.path().to_str().unwrap(), "-p", "s3cret",
-        "-o", bf.path().to_str().unwrap(),
+        "backup",
+        vault.path().to_str().unwrap(),
+        "-p",
+        "s3cret",
+        "-o",
+        bf.path().to_str().unwrap(),
     ]);
     assert!(ok);
     assert!(out.contains("Backup exported"));
@@ -485,7 +616,10 @@ fn test_full_workflow() {
     // Restore into fresh vault
     init(restored.path(), "s3cret");
     let (ok, out, _) = cmd(&[
-        "restore", restored.path().to_str().unwrap(), "-p", "s3cret",
+        "restore",
+        restored.path().to_str().unwrap(),
+        "-p",
+        "s3cret",
         bf.path().to_str().unwrap(),
     ]);
     assert!(ok);
@@ -540,7 +674,11 @@ fn test_repl_list_empty() {
     init(d.path(), "pw");
     let (ok, out, err) = repl(d.path(), "pw", &["list"]);
     assert!(ok, "repl failed: {}", err);
-    assert!(out.contains("No documents"), "expected No documents in stdout: {}", out);
+    assert!(
+        out.contains("No documents"),
+        "expected No documents in stdout: {}",
+        out
+    );
 }
 
 #[test]
@@ -549,7 +687,11 @@ fn test_repl_help() {
     init(d.path(), "pw");
     let (ok, out, err) = repl(d.path(), "pw", &["help"]);
     assert!(ok, "repl failed: {}", err);
-    assert!(out.contains("Commands:"), "expected help output in stdout: {}", out);
+    assert!(
+        out.contains("Commands:"),
+        "expected help output in stdout: {}",
+        out
+    );
 }
 
 #[test]
@@ -558,13 +700,13 @@ fn test_repl_import_and_list() {
     init(d.path(), "pw");
     let src = sample(&[("test.txt", "hello repl")]);
     let file_arg = src.path().join("test.txt").to_str().unwrap().to_string();
-    let (ok, out, err) = repl(d.path(), "pw", &[
-        &format!("import {}", file_arg),
-        "list",
-    ]);
+    let (ok, out, err) = repl(d.path(), "pw", &[&format!("import {}", file_arg), "list"]);
     assert!(ok, "repl failed: {}", err);
-    assert!(out.contains("Documents (1):") || out.contains("test.txt"),
-        "expected import+list output in stdout: {}", out);
+    assert!(
+        out.contains("Documents (1):") || out.contains("test.txt"),
+        "expected import+list output in stdout: {}",
+        out
+    );
 }
 
 #[test]
@@ -573,13 +715,17 @@ fn test_repl_search() {
     init(d.path(), "pw");
     let src = sample(&[("lorem.txt", "lorem ipsum dolor")]);
     let file_arg = src.path().join("lorem.txt").to_str().unwrap().to_string();
-    let (ok, out, err) = repl(d.path(), "pw", &[
-        &format!("import {}", file_arg),
-        "search lorem",
-    ]);
+    let (ok, out, err) = repl(
+        d.path(),
+        "pw",
+        &[&format!("import {}", file_arg), "search lorem"],
+    );
     assert!(ok, "repl failed: {}", err);
-    assert!(out.contains("Results") || out.contains("lorem.txt"),
-        "expected search output in stdout: {}", out);
+    assert!(
+        out.contains("Results") || out.contains("lorem.txt"),
+        "expected search output in stdout: {}",
+        out
+    );
 }
 
 #[test]
@@ -594,8 +740,11 @@ fn test_repl_wrong_password_fails() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success() || stderr.contains("Error") || stderr.contains("error"),
-        "expected failure for wrong password: {}", stderr);
+    assert!(
+        !output.status.success() || stderr.contains("Error") || stderr.contains("error"),
+        "expected failure for wrong password: {}",
+        stderr
+    );
 }
 
 #[test]
@@ -616,8 +765,16 @@ fn test_oneshot_password_prompt_via_stdin() {
     }
     let output = child.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "failed: {}", String::from_utf8_lossy(&output.stderr));
-    assert!(stdout.contains("No documents"), "expected No documents: {}", stdout);
+    assert!(
+        output.status.success(),
+        "failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("No documents"),
+        "expected No documents: {}",
+        stdout
+    );
 }
 
 #[test]
