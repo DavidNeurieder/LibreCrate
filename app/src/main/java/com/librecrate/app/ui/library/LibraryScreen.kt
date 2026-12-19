@@ -23,7 +23,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Archive
@@ -85,8 +84,6 @@ fun LibraryScreen(
     onDocumentClick: (String) -> Unit,
     onDocumentClickWithPage: (String, Int) -> Unit,
     onSettingsClick: () -> Unit,
-    onTasksClick: () -> Unit = {},
-    onDailyClick: () -> Unit = {},
     onNewNoteClick: () -> Unit = {},
     pendingImportUris: List<Uri> = emptyList(),
     pendingSharedText: String? = null,
@@ -210,12 +207,6 @@ fun LibraryScreen(
                                 contentDescription = "Search",
                             )
                         }
-                        IconButton(onClick = onDailyClick) {
-                            Icon(
-                                imageVector = Icons.Filled.CalendarToday,
-                                contentDescription = "Daily note",
-                            )
-                        }
                         IconButton(onClick = onSettingsClick) {
                             Icon(
                                 imageVector = Icons.Filled.Settings,
@@ -331,16 +322,6 @@ fun LibraryScreen(
                             Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = null)
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text("Tasks") },
-                        onClick = {
-                            fabExpanded = false
-                            onTasksClick()
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Search, contentDescription = null)
-                        },
-                    )
                 }
             }
         },
@@ -449,14 +430,6 @@ fun LibraryScreen(
                             modifier = Modifier.size(16.dp),
                         )
                     },
-                )
-                FilterChip(
-                    selected = selectMode,
-                    onClick = {
-                        selectMode = !selectMode
-                        selectedIds.clear()
-                    },
-                    label = { Text("Select") },
                 )
             }
 
