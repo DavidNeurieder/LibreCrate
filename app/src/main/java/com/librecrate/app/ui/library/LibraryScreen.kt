@@ -443,11 +443,6 @@ fun LibraryScreen(
                     },
                 )
                 FilterChip(
-                    selected = showArchivedOnly,
-                    onClick = { viewModel.setShowArchivedOnly(!showArchivedOnly) },
-                    label = { Text("Archived") },
-                )
-                FilterChip(
                     selected = selectMode,
                     onClick = {
                         selectMode = !selectMode
