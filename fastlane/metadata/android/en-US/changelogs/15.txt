@@ -1,4 +1,4 @@
-• Notes: improved editor (autosave status, inline find, formatting/checklist/wiki-link toolbar, preview toggle)
+• Notes: improved editor (autosave, inline find/replace, formatting/checklist/wiki-link toolbar, preview toggle)
 • Notes: wiki links/backlinks, task checkboxes, daily notes, revision history, encrypted draft recovery
-• Fixed: new notes could fail to save; note drafts now stored encrypted in the vault DB
-• Reliability: v7→v8 migration covered by tests; fresh 0.7.0 release build
+• Fixed: new notes could fail to save; note drafts stored encrypted in vault DB
+• Fixed: PDF/EPUB in-document search now has an explicit Search button

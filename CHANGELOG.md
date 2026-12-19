@@ -12,6 +12,7 @@
 ### Fixes
 
 - **New note save failure**: fixed empty-content deduplication returning an existing note ID, which could make a newly created note appear saved but not persist. New-note creation now uses the imported ID and surfaces import failures.
+- **In-document search**: PDF/EPUB "Find in document" dialogs now include an explicit Search button next to Close.
 - **Main library cleanup**: removed redundant note-creation/actions from the main page (single New note action; Daily/Tasks/Select/Archived quick controls removed from the main bar).
 
 ### Migration & tests
