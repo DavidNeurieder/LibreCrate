@@ -421,7 +421,7 @@ private fun EpubReaderScreen(
                 TextButton(onClick = {
                     val name = renameText.trim()
                     if (name.isNotEmpty()) {
-                        val docId = document?.id ?: return@TextButton
+                        val docId = document.id
                         scope.launch(Dispatchers.IO) {
                             val app = (activity?.application as? LibreCrateApplication) ?: return@launch
                             val doc = app.vaultRepository.getDocument(docId) ?: return@launch
@@ -439,11 +439,13 @@ private fun EpubReaderScreen(
             onDismissRequest = { showDeleteDialog = false }, title = { Text("Delete document") }, text = { Text("This action cannot be undone.") },
             confirmButton = {
                 TextButton(onClick = {
-                    showDeleteDialog = false; val doc = document
-                    val app = (activity?.application as? LibreCrateApplication) ?: return@TextButton
+                    showDeleteDialog = false
+                    val doc = document
+                    val act = activity ?: return@TextButton
+                    val app = (act.application as? LibreCrateApplication) ?: return@TextButton
                     scope.launch(Dispatchers.IO) {
                         app.vaultRepository.deleteDocumentFull(doc.id)
-                        withContext(Dispatchers.Main) { activity?.finish() }
+                        withContext(Dispatchers.Main) { act.finish() }
                     }
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
@@ -545,7 +547,7 @@ private fun EpubReaderScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     if (document != null) {
-                        IconButton(onClick = { showTocSheet = true }) { Icon(Icons.Filled.List, "Table of Contents") }
+                        IconButton(onClick = { showTocSheet = true }) { @Suppress("DEPRECATION") Icon(Icons.Filled.List, "Table of Contents") }
                         var showMore by remember { mutableStateOf(false) }
                         IconButton(onClick = { showMore = true }) { Icon(Icons.Default.MoreVert, "More options") }
                         DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
@@ -653,7 +655,7 @@ internal fun findActiveTocIndex(currentLocator: Locator?, tocLinks: List<Pair<Li
     return bestIndex
 }
 private fun formatFileSize(bytes: Long): String = when { bytes < 1024 -> "$bytes B"; bytes < 1024 * 1024 -> "${bytes / 1024} KB"; else -> "%.1f MB".format(bytes.toDouble() / (1024 * 1024)) }
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalReadiumApi::class)
 @Composable
 private fun ReaderSettingsDialog(activity: FragmentActivity, containerId: Int, onDismiss: () -> Unit) {
     val context = activity; val prefs = remember { ReaderPreferencesStore.load(context) }
