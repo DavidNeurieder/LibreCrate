@@ -242,6 +242,7 @@ pub enum Message {
     ContextAction(String, ContextAction),
     UndoDelete,
     CommitDelete(u64),
+    KeepNewestDuplicates,
     BatchFavorite,
     BatchDelete,
     BatchAssignCollection(CollectionOption),
@@ -702,6 +703,30 @@ impl State {
                     None => Task::none(),
                 }
             }
+            Message::KeepNewestDuplicates => {
+                let mut groups: HashMap<String, Vec<DocumentRow>> = HashMap::new();
+                for doc in &self.documents {
+                    if let Some(hash) = doc.content_hash.as_deref().filter(|hash| !hash.is_empty())
+                    {
+                        groups
+                            .entry(hash.to_string())
+                            .or_default()
+                            .push(doc.clone());
+                    }
+                }
+                let mut to_delete = Vec::new();
+                for mut group in groups.into_values().filter(|group| group.len() > 1) {
+                    group.sort_by_key(|doc| doc.imported_at);
+                    group.pop(); // keep the newest copy
+                    to_delete.extend(group);
+                }
+                if to_delete.is_empty() {
+                    return Task::none();
+                }
+                let ids: HashSet<String> = to_delete.iter().map(|doc| doc.id.clone()).collect();
+                self.documents.retain(|doc| !ids.contains(&doc.id));
+                self.stage_deletion(to_delete)
+            }
             Message::UndoDelete => {
                 if let Some(batch) = self.last_deletion.take() {
                     for (id, thumbnail) in batch.thumbnails {
@@ -1040,11 +1065,25 @@ impl State {
             .align_y(iced::Alignment::Center),
         );
 
+        let cleanup: Element<'_, Message> =
+            if self.filter == LibraryFilter::Duplicates && !self.documents.is_empty() {
+                common::subtle_button("Keep newest only")
+                    .on_press(Message::KeepNewestDuplicates)
+                    .into()
+            } else {
+                row![].into()
+            };
+
         let filter_bar = common::elevated_bar(
-            row![sort_picker, text("").width(Length::Fill), filter_row]
-                .spacing(10)
-                .padding(iced::Padding::new(8.0).left(16.0).right(16.0))
-                .align_y(iced::Alignment::Center),
+            row![
+                sort_picker,
+                cleanup,
+                text("").width(Length::Fill),
+                filter_row
+            ]
+            .spacing(10)
+            .padding(iced::Padding::new(8.0).left(16.0).right(16.0))
+            .align_y(iced::Alignment::Center),
         );
 
         let body: Element<'_, Message> = if self.loading {

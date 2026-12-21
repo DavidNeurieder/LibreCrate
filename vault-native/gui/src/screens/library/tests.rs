@@ -603,3 +603,38 @@ fn test_saved_search_add_run_remove() {
     let _ = state.update(Message::RemoveSavedSearch("rust ownership".into()));
     assert!(state.saved_searches.is_empty());
 }
+
+#[test]
+fn test_keep_newest_duplicates_stages_older_copies() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.documents = vec![
+        DocumentRow {
+            content_hash: Some("same".into()),
+            imported_at: 100,
+            ..sample_doc("old", false, 0, 0, None)
+        },
+        DocumentRow {
+            content_hash: Some("same".into()),
+            imported_at: 300,
+            ..sample_doc("new", false, 0, 0, None)
+        },
+        DocumentRow {
+            content_hash: Some("same".into()),
+            imported_at: 200,
+            ..sample_doc("middle", false, 0, 0, None)
+        },
+        DocumentRow {
+            content_hash: Some("other".into()),
+            ..sample_doc("unique", false, 0, 0, None)
+        },
+    ];
+
+    let _ = state.update(Message::KeepNewestDuplicates);
+    let remaining: Vec<&str> = state.documents.iter().map(|d| d.id.as_str()).collect();
+    assert!(remaining.contains(&"new"));
+    assert!(remaining.contains(&"unique"));
+    assert_eq!(remaining.len(), 2);
+    let batch = state.last_deletion.as_ref().unwrap();
+    assert_eq!(batch.documents.len(), 2);
+}
