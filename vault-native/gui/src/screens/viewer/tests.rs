@@ -903,3 +903,23 @@ fn diag_height_drift() {
         .collect();
     eprintln!("delta_out(0.75) = {deltas_out:?}");
 }
+
+#[test]
+fn test_outline_toggle_and_load() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+
+    let _ = state.update(Message::ToggleOutline);
+    assert!(state.outline_open);
+
+    let _ = state.update(Message::OutlineLoaded(Ok(vec![PdfOutlineEntry {
+        title: "Chapter 1".into(),
+        page: 1,
+        depth: 0,
+    }])));
+    assert_eq!(state.outline.len(), 1);
+
+    let _ = state.update(Message::ToggleOutline);
+    assert!(!state.outline_open);
+}

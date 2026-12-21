@@ -38,6 +38,16 @@ pub struct PdfPageSize {
     pub height: f32,
 }
 
+/// One entry of a document's table of contents.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PdfOutlineEntry {
+    pub title: String,
+    /// Zero-based target page, or -1 when the entry has no internal target.
+    pub page: i32,
+    /// Nesting depth, starting at 0 for top-level entries.
+    pub depth: i32,
+}
+
 struct SendDocument(MuPdfDocument);
 
 unsafe impl Send for SendDocument {}
@@ -64,6 +74,18 @@ impl PdfHandle {
             .0
             .page_count()
             .map_err(|e| PdfError::QueryFailed { msg: e.to_string() })
+    }
+
+    /// Flattened table of contents (outline) with resolved target pages.
+    pub fn outline(&self) -> Result<Vec<PdfOutlineEntry>, PdfError> {
+        let guard = self.doc.lock().map_err(|_| PdfError::LockFailed)?;
+        let outlines = guard
+            .0
+            .outlines()
+            .map_err(|e| PdfError::QueryFailed { msg: e.to_string() })?;
+        let mut flat = Vec::new();
+        flatten_outline(&outlines, 0, &mut flat);
+        Ok(flat)
     }
 
     pub fn metadata(&self, key: String) -> Result<String, PdfError> {
@@ -202,8 +224,21 @@ impl PdfHandle {
 /// Best-effort full-text extraction for import-time FTS indexing.
 /// Returns `None` when the mime type has no extractable text, or extraction
 /// fails (in which case importing should still succeed).
-pub fn extract_document_text(path: &str, mime: &str) -> Option<String> {
-    if mime.starts_with("text/") || mime.contains("markdown") {
+fn flatten_outline(entries: &[mupdf::Outline], depth: i32, out: &mut Vec<PdfOutlineEntry>) {
+    for entry in entries {
+        out.push(PdfOutlineEntry {
+            title: entry.title.clone(),
+            page: entry
+                .dest
+                .map(|dest| dest.loc.page_number as i32)
+                .unwrap_or(-1),
+            depth,
+        });
+        flatten_outline(&entry.down, depth + 1, out);
+    }
+}
+
+pub fn extract_document_text(path: &str, mime: &str) -> Option<String> {    if mime.starts_with("text/") || mime.contains("markdown") {
         return std::fs::read_to_string(path).ok();
     }
     let is_mupdf = mime.contains("pdf")

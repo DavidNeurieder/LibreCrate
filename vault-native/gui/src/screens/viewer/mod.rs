@@ -10,7 +10,7 @@ use super::Navigation;
 use crate::vault::Vault;
 use crate::widgets::common;
 use vault_native::db::queries::DocumentRow;
-use vault_native::pdf::{PdfHandle, PdfPageRender};
+use vault_native::pdf::{PdfHandle, PdfOutlineEntry, PdfPageRender};
 
 const PAGE_GAP: f32 = 8.0;
 const PAD_TOP: f32 = 10.0;
@@ -90,6 +90,9 @@ pub enum Message {
     SearchPrev,
     SearchDone(Result<Vec<usize>, String>),
     MeasureDone(Result<Vec<f32>, String>),
+    ToggleOutline,
+    OutlineLoaded(Result<Vec<PdfOutlineEntry>, String>),
+    JumpToOutlinePage(usize),
     FocusSearch,
     ToggleFullscreen,
 }
@@ -124,6 +127,8 @@ pub struct State {
     search_index: usize,
     searching: bool,
     search_status: Option<String>,
+    outline: Vec<PdfOutlineEntry>,
+    outline_open: bool,
 }
 
 fn target_width(zoom: f32) -> i32 {
@@ -312,6 +317,8 @@ impl State {
             search_index: 0,
             searching: false,
             search_status: None,
+            outline: Vec::new(),
+            outline_open: false,
         }
     }
 
@@ -576,6 +583,41 @@ impl State {
                         tasks.push(t);
                     }
                     Task::batch(tasks)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::ToggleOutline => {
+                self.outline_open = !self.outline_open;
+                if self.outline_open && self.outline.is_empty() {
+                    if let Some(handle) = &self.handle {
+                        let handle = handle.clone();
+                        return Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    handle.outline().map_err(|e| e.to_string())
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()))
+                            },
+                            |res| crate::app::Message::Viewer(Message::OutlineLoaded(res)),
+                        );
+                    }
+                }
+                Task::none()
+            }
+            Message::OutlineLoaded(Ok(entries)) => {
+                self.outline = entries;
+                Task::none()
+            }
+            Message::OutlineLoaded(Err(e)) => {
+                tracing::warn!("Could not load document outline: {e}");
+                self.outline_open = false;
+                Task::none()
+            }
+            Message::JumpToOutlinePage(page) => {
+                if page < self.page_count {
+                    self.jump_to(page, 0.0)
                 } else {
                     Task::none()
                 }
@@ -984,6 +1026,7 @@ impl State {
                 common::subtle_button("↓")
                     .on_press_maybe(has_results.then_some(Message::SearchNext)),
             )
+            .push(common::subtle_button("Contents").on_press(Message::ToggleOutline))
             .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
             .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
             .spacing(8)
@@ -1024,9 +1067,11 @@ impl State {
                 horizontal: scrollable::Scrollbar::default(),
             });
 
-        column![
-            toolbar_bar,
-            row![status].padding(iced::Padding::new(0.0).left(16.0).right(16.0)),
+        let mut content_row = Row::new().height(Length::Fill);
+        if self.outline_open {
+            content_row = content_row.push(self.outline_panel());
+        }
+        content_row = content_row.push(
             container(scroll)
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -1034,10 +1079,41 @@ impl State {
                     background: Some(iced::Background::Color(iced::Color::WHITE)),
                     ..Default::default()
                 }),
+        );
+
+        column![
+            toolbar_bar,
+            row![status].padding(iced::Padding::new(0.0).left(16.0).right(16.0)),
+            content_row,
         ]
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+    }
+
+    fn outline_panel(&self) -> Element<'_, Message> {
+        let entries =
+            self.outline
+                .iter()
+                .fold(Column::new().spacing(2).padding(10), |col, entry| {
+                    let indent = 8.0 + entry.depth.max(0) as f32 * 12.0;
+                    col.push(
+                        button(text(&entry.title).size(12))
+                            .width(Length::Fill)
+                            .padding(iced::Padding::new(4.0).left(indent).right(8.0))
+                            .style(common::nav_item_style(false))
+                            .on_press_maybe(
+                                (entry.page >= 0)
+                                    .then_some(Message::JumpToOutlinePage(entry.page as usize)),
+                            ),
+                    )
+                });
+
+        container(scrollable(entries))
+            .width(Length::Fixed(240.0))
+            .height(Length::Fill)
+            .style(common::sidebar_style())
+            .into()
     }
 
     fn pages_view(&self) -> Element<'_, Message> {
