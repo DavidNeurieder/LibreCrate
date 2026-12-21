@@ -14,6 +14,8 @@ pub struct SidebarData<'a> {
     pub favorites: usize,
     pub recent: usize,
     pub continuing: usize,
+    pub unread: usize,
+    pub recently_imported: usize,
 }
 
 fn section(label: &'static str) -> Element<'static, library::Message> {
@@ -52,6 +54,18 @@ pub fn view(data: SidebarData<'_>) -> Element<'_, library::Message> {
         Some(data.continuing),
         *selected == LibraryFilter::ContinueReading,
         library::Message::FilterSelected(LibraryFilter::ContinueReading),
+    ));
+    nav = nav.push(common::nav_item(
+        "Unread",
+        Some(data.unread),
+        *selected == LibraryFilter::Unread,
+        library::Message::FilterSelected(LibraryFilter::Unread),
+    ));
+    nav = nav.push(common::nav_item(
+        "Recently imported",
+        Some(data.recently_imported),
+        *selected == LibraryFilter::RecentlyImported,
+        library::Message::FilterSelected(LibraryFilter::RecentlyImported),
     ));
 
     if !data.collections.is_empty() {

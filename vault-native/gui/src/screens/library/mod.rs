@@ -22,6 +22,8 @@ pub enum LibraryFilter {
     Favorites,
     Recent,
     ContinueReading,
+    Unread,
+    RecentlyImported,
     Collection { id: String, name: String },
     Tag { id: String, name: String },
 }
@@ -33,6 +35,8 @@ impl LibraryFilter {
             LibraryFilter::Favorites => "Favorites".into(),
             LibraryFilter::Recent => "Recent".into(),
             LibraryFilter::ContinueReading => "Continue reading".into(),
+            LibraryFilter::Unread => "Unread".into(),
+            LibraryFilter::RecentlyImported => "Recently imported".into(),
             LibraryFilter::Collection { name, .. } => {
                 if name.is_empty() {
                     "Collection".into()
@@ -52,6 +56,14 @@ impl LibraryFilter {
             LibraryFilter::Favorites => doc.is_favorite,
             LibraryFilter::Recent => doc.last_opened_at > 0,
             LibraryFilter::ContinueReading => doc.current_page > 0,
+            LibraryFilter::Unread => doc.last_opened_at == 0,
+            LibraryFilter::RecentlyImported => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                now - doc.imported_at < 7 * 24 * 3600
+            }
             LibraryFilter::Collection { id, .. } => doc.collection_id.as_deref() == Some(id),
             LibraryFilter::Tag { .. } => true,
         }
@@ -967,6 +979,22 @@ impl State {
                 .filter(|d| d.last_opened_at > 0)
                 .count(),
             continuing: self.documents.iter().filter(|d| d.current_page > 0).count(),
+            unread: self
+                .documents
+                .iter()
+                .filter(|d| d.last_opened_at == 0)
+                .count(),
+            recently_imported: self
+                .documents
+                .iter()
+                .filter(|d| {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs() as i64;
+                    now - d.imported_at < 7 * 24 * 3600
+                })
+                .count(),
         });
 
         let collection_options: Vec<CollectionOption> = self
