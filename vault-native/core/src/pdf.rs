@@ -238,7 +238,8 @@ fn flatten_outline(entries: &[mupdf::Outline], depth: i32, out: &mut Vec<PdfOutl
     }
 }
 
-pub fn extract_document_text(path: &str, mime: &str) -> Option<String> {    if mime.starts_with("text/") || mime.contains("markdown") {
+pub fn extract_document_text(path: &str, mime: &str) -> Option<String> {
+    if mime.starts_with("text/") || mime.contains("markdown") {
         return std::fs::read_to_string(path).ok();
     }
     let is_mupdf = mime.contains("pdf")
