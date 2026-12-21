@@ -19,11 +19,15 @@ pub fn run(session: &Session, args: RestoreArgs) -> anyhow::Result<()> {
         .as_deref()
         .unwrap_or(session.password.as_str());
 
-    let stats = vault_native::vault_ops::merge_vault_dir(
+    // Merge into the open vault so the backup's own password can differ from
+    // this vault's password (same path as the GUI and Android app).
+    let conn = session.open_db()?;
+    let stats = vault_native::vault_ops::merge_backup_to_vault(
         &session.vault_dir,
+        &conn,
+        Some(&session.master_key),
         &backup_data,
         backup_pass,
-        session.password.as_str(),
     )?;
 
     println!("Restored from backup");

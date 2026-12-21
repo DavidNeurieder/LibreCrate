@@ -403,8 +403,6 @@ fn test_restore_merges_not_replaces() {
 
 #[test]
 fn test_restore_different_backup_password() {
-    // NOTE: merge_vault_dir currently assumes both vaults share the same password.
-    // Using different passwords for the backup and vault will fail.
     let a = v();
     let b = v();
     let bf = tempfile::NamedTempFile::new().unwrap();
@@ -432,11 +430,11 @@ fn test_restore_different_backup_password() {
         "-P",
         "pass_a",
     ]);
-    // Different passwords fail because merge derives backup master key with vault password
     assert!(
-        !ok,
-        "restore with different passwords should currently fail"
+        ok,
+        "restore with a different backup password should succeed"
     );
+    assert!(list(b.path(), "pass_b").contains("doc.txt"));
 }
 
 #[test]
