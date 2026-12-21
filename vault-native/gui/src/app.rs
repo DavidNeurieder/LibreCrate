@@ -49,6 +49,7 @@ pub enum Message {
     WindowReady(Option<u32>),
     ThemeChanged(ThemePreference),
     ToggleFullscreen,
+    WindowCloseRequested(iced::window::Id),
     ReaderZoomChanged(f32),
     SavedSearchesChanged(Vec<crate::config::SavedSearch>),
 }
@@ -190,6 +191,12 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::Navigate(nav) => handle_navigation(app, nav),
+        Message::WindowCloseRequested(id) => {
+            if let Screen::Viewer(state) = &mut app.screen {
+                state.persist_now();
+            }
+            iced::window::close(id)
+        }
         Message::ToggleFullscreen => {
             app.fullscreen = !app.fullscreen;
             let mode = if app.fullscreen {
@@ -320,7 +327,9 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
                 task
             } else {
                 let (mut state, task) = screens::viewer::State::new(doc, vault);
-                state.set_initial_zoom(app.config.viewer_zoom);
+                if !state.has_saved_position() {
+                    state.set_initial_zoom(app.config.viewer_zoom);
+                }
                 app.screen = Screen::Viewer(state);
                 Task::batch([task, viewer_window_size_task()])
             }
@@ -334,7 +343,9 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
                 task
             } else {
                 let (mut state, task) = screens::viewer::State::new_at(doc, vault, page);
-                state.set_initial_zoom(app.config.viewer_zoom);
+                if !state.has_saved_position() {
+                    state.set_initial_zoom(app.config.viewer_zoom);
+                }
                 app.screen = Screen::Viewer(state);
                 Task::batch([task, viewer_window_size_task()])
             }
@@ -371,6 +382,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 pub fn subscription(state: &App) -> Subscription<Message> {
     let mut subs: Vec<Subscription<Message>> = Vec::new();
     subs.push(iced::event::listen_with(drop_event_handler));
+    subs.push(iced::window::close_requests().map(Message::WindowCloseRequested));
 
     if matches!(&state.screen, Screen::Library(_)) {
         subs.push(iced::event::listen_with(library_keyboard_handler));
@@ -778,6 +790,25 @@ mod tests {
             modifiers: iced::keyboard::Modifiers::NONE,
         });
         assert!(viewer_keyboard_handler(release, iced::event::Status::Ignored, wid()).is_none());
+    }
+
+    #[test]
+    fn window_close_request_returns_close_task() {
+        let vault = crate::vault::tests::make_test_vault();
+        let (viewer, _task) =
+            screens::viewer::State::new(vault_native::db::queries::DocumentRow::default(), vault);
+        let mut app = App {
+            screen: Screen::Viewer(viewer),
+            dnd: dnd::Dnd::new(),
+            dnd_pending: Arc::new(Mutex::new(VecDeque::new())),
+            viewer_cache: VecDeque::new(),
+            config: Config::default(),
+            theme: ThemePreference::System,
+            fullscreen: false,
+            pending_open: None,
+        };
+        let task = update(&mut app, Message::WindowCloseRequested(wid()));
+        assert!(task.units() > 0);
     }
 
     #[test]

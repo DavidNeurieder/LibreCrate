@@ -19,5 +19,6 @@ fn main() -> iced::Result {
         .subscription(app::subscription)
         .title("LibreCrate")
         .theme(app::theme)
+        .exit_on_close_request(false)
         .run()
 }

@@ -177,6 +177,7 @@ pub struct State {
     current_page: usize,
     last_scroll_y: f32,
     last_persisted_page: usize,
+    last_persist_at: std::time::Instant,
     rendering: bool,
     measuring: bool,
     viewport_y: f32,
@@ -436,6 +437,7 @@ impl State {
             current_page: 0,
             last_scroll_y: 0.0,
             last_persisted_page: 0,
+            last_persist_at: std::time::Instant::now(),
             rendering: false,
             measuring: false,
             viewport_y: 0.0,
@@ -540,6 +542,12 @@ impl State {
             tracing::warn!("Failed to persist reading position: {e}");
         }
         self.last_persisted_page = page;
+        self.last_persist_at = std::time::Instant::now();
+    }
+
+    /// Persist the current page/offset immediately (e.g. before closing).
+    pub fn persist_now(&mut self) {
+        self.persist_position();
     }
 
     pub fn leaving(&mut self) -> Option<CachedViewer> {
@@ -651,11 +659,11 @@ impl State {
                 self.viewport_visible = visible;
                 self.last_scroll_y = y;
                 let top = self.page_at_y(y);
-                if top != self.current_page {
-                    self.current_page = top;
-                    if top != self.last_persisted_page {
-                        self.persist_position();
-                    }
+                self.current_page = top;
+                if top != self.last_persisted_page
+                    || self.last_persist_at.elapsed() >= std::time::Duration::from_secs(3)
+                {
+                    self.persist_position();
                 }
                 let bottom_page = self.page_at_y(y + visible);
                 let target_limit = bottom_page
@@ -1122,6 +1130,11 @@ impl State {
             self.zoom,
         )));
         Task::batch(tasks)
+    }
+
+    /// Whether a saved reading position will be restored on load.
+    pub fn has_saved_position(&self) -> bool {
+        self.restore.is_some()
     }
 
     /// Apply the remembered zoom before the document has rendered.

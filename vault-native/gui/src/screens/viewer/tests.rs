@@ -1030,3 +1030,35 @@ fn test_page_input_and_first_last_navigation() {
     assert_eq!(state.render_limit, state.page_count);
     let _ = state.update(Message::JumpToFirstPage);
 }
+
+#[test]
+fn test_persist_now_writes_position_to_db() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc.clone());
+
+    state.current_page = 2;
+    state.last_scroll_y = state.exact_offset_of(2) + 12.0;
+    state.persist_now();
+
+    let stored = vault.db.get_document(doc.id.clone()).unwrap().unwrap();
+    assert_eq!(stored.current_page, 2);
+    let position: serde_json::Value =
+        serde_json::from_str(stored.reading_position.as_deref().unwrap()).unwrap();
+    assert_eq!(position["page"], 2);
+    assert!(position["offsetY"].as_f64().unwrap() >= 0.0);
+}
+
+#[test]
+fn test_saved_position_is_restored() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let mut doc = import_sample(&vault, "search_3page.pdf");
+    doc.current_page = 2;
+    doc.reading_position = Some(r#"{"page":2,"offsetY":10.0,"zoom":1.25}"#.into());
+
+    let (state, _task) = State::new(doc, vault);
+    assert!(state.has_saved_position());
+    let restore = state.restore.as_ref().unwrap();
+    assert_eq!(restore.page, 2);
+    assert!((restore.offset_within_page - 10.0).abs() < f32::EPSILON);
+}
