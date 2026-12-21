@@ -11,7 +11,8 @@ pub struct BackupArgs {
 }
 
 pub fn run(session: &Session, args: BackupArgs) -> anyhow::Result<()> {
-    let data = vault_native::vault_ops::export_vault_dir(&session.vault_dir, &session.password)?;
+    let data =
+        vault_native::vault_ops::export_vault_dir(&session.vault_dir, session.password.as_str())?;
     std::fs::write(&args.output, &data)?;
     println!("Backup exported to {}", args.output.display());
     Ok(())

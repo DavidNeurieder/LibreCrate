@@ -795,3 +795,179 @@ fn test_oneshot_password_wrong_via_stdin() {
     let output = child.wait_with_output().unwrap();
     assert!(!output.status.success(), "should fail with wrong password");
 }
+
+#[test]
+fn test_json_output_for_list_and_search() {
+    let d = v();
+    init(d.path(), "pw");
+    let src = sample(&[("alpha.txt", "alpha beta")]);
+    imp(d.path(), "pw", &src.path().join("alpha.txt"));
+
+    let (ok, out, e) = cmd(&[
+        "list",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "--format",
+        "json",
+    ]);
+    assert!(ok, "{e}");
+    let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(value["total"], 1);
+    assert_eq!(value["documents"][0]["title"], "alpha.txt");
+
+    let (ok, out, e) = cmd(&[
+        "search",
+        d.path().to_str().unwrap(),
+        "-p",
+        "pw",
+        "alpha",
+        "--format",
+        "json",
+    ]);
+    assert!(ok, "{e}");
+    let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(value["total"], 1);
+    assert_eq!(value["results"][0]["title"], "alpha.txt");
+}
+
+#[test]
+fn test_collections_and_tags_flow() {
+    let d = v();
+    init(d.path(), "pw");
+    let src = sample(&[("note.txt", "note content")]);
+    imp(d.path(), "pw", &src.path().join("note.txt"));
+
+    let dir = d.path().to_str().unwrap();
+    let (ok, out, e) = cmd(&["collection", dir, "-p", "pw", "create", "Research"]);
+    assert!(ok, "create collection: {e} {out}");
+
+    let (ok, out, e) = cmd(&["collection", dir, "-p", "pw", "add", "Research", "note.txt"]);
+    assert!(ok, "add to collection: {e} {out}");
+
+    let (ok, out, e) = cmd(&["collection", dir, "-p", "pw", "list"]);
+    assert!(ok, "{e}");
+    assert!(out.contains("Research"));
+
+    let (ok, out, e) = cmd(&["tag", dir, "-p", "pw", "create", "important"]);
+    assert!(ok, "create tag: {e} {out}");
+
+    let (ok, out, e) = cmd(&["tag", dir, "-p", "pw", "add", "note.txt", "important"]);
+    assert!(ok, "add tag: {e} {out}");
+
+    let (ok, out, _) = cmd(&["tag", dir, "-p", "pw", "list"]);
+    assert!(ok);
+    assert!(out.contains("important"));
+
+    let (ok, out, e) = cmd(&["info", dir, "-p", "pw", "note.txt"]);
+    assert!(ok, "{e}");
+    assert!(out.contains("Research"), "collection missing: {out}");
+    assert!(out.contains("important"), "tag missing: {out}");
+}
+
+#[test]
+fn test_rename_favorite_preview_and_export() {
+    let d = v();
+    init(d.path(), "pw");
+    let src = sample(&[("alpha.txt", "hello world")]);
+    imp(d.path(), "pw", &src.path().join("alpha.txt"));
+
+    let dir = d.path().to_str().unwrap();
+    let (ok, out, e) = cmd(&["rename", dir, "-p", "pw", "alpha.txt", "Renamed"]);
+    assert!(ok, "{e}");
+    assert!(out.contains("Renamed"));
+
+    let (ok, out, e) = cmd(&["favorite", dir, "-p", "pw", "Renamed"]);
+    assert!(ok, "{e}");
+    assert!(out.contains("Favorited"));
+
+    let (ok, out, e) = cmd(&["preview", dir, "-p", "pw", "Renamed"]);
+    assert!(ok, "{e}");
+    assert!(out.contains("Renamed"));
+    assert!(out.contains("hello world"), "text preview missing: {out}");
+
+    let export = d.path().join("exported.txt");
+    let (ok, _, e) = cmd(&[
+        "export",
+        dir,
+        "-p",
+        "pw",
+        "Renamed",
+        export.to_str().unwrap(),
+    ]);
+    assert!(ok, "{e}");
+    assert_eq!(std::fs::read_to_string(&export).unwrap(), "hello world");
+}
+
+#[test]
+fn test_recursive_import_and_dry_run() {
+    let d = v();
+    init(d.path(), "pw");
+    let src = sample(&[
+        ("a/one.txt", "one"),
+        ("a/b/two.txt", "two"),
+        ("a/three.pdf", "not really a pdf"),
+    ]);
+    let dir = d.path().to_str().unwrap();
+    let input = src.path().join("a");
+
+    let (ok, out, e) = cmd(&[
+        "import",
+        dir,
+        "-p",
+        "pw",
+        input.to_str().unwrap(),
+        "--recursive",
+        "--dry-run",
+    ]);
+    assert!(ok, "{e}");
+    assert!(out.contains("Dry run: 3 file(s)"), "{out}");
+    assert!(list(d.path(), "pw").contains("No documents"));
+
+    let (ok, out, e) = cmd(&[
+        "import",
+        dir,
+        "-p",
+        "pw",
+        input.to_str().unwrap(),
+        "--recursive",
+        "--type",
+        "txt",
+    ]);
+    assert!(ok, "{e}");
+    assert!(out.contains("2 document(s)"), "{out}");
+}
+
+#[test]
+fn test_password_file_and_exit_codes() {
+    let d = v();
+    init(d.path(), "pw");
+    let dir = d.path().to_str().unwrap();
+    let password_file = d.path().join("password.txt");
+    std::fs::write(&password_file, "pw\n").unwrap();
+
+    let (ok, _, e) = cmd(&[
+        "list",
+        dir,
+        "--password-file",
+        password_file.to_str().unwrap(),
+    ]);
+    assert!(ok, "{e}");
+
+    // -p still works but warns on stderr.
+    let (ok, _, e) = cmd(&["list", dir, "-p", "pw"]);
+    assert!(ok);
+    assert!(e.contains("Warning"), "expected warning, got: {e}");
+
+    let code = |args: &[&str]| {
+        std::process::Command::new(bin())
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    assert_eq!(code(&["list", dir, "-p", "wrong"]), Some(4));
+    assert_eq!(code(&["list", "/nonexistent-vault", "-p", "pw"]), Some(3));
+    assert_eq!(code(&["info", dir, "-p", "pw", "missing"]), Some(5));
+}

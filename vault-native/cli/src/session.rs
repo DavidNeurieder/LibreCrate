@@ -1,26 +1,37 @@
 use std::path::PathBuf;
 
+use zeroize::Zeroizing;
+
 use crate::commands::util;
+use crate::error::CliError;
+use crate::output::Output;
 
 /// Holds vault state for the lifetime of a session.
 /// The master key is derived once at construction and reused for all commands.
 pub struct Session {
     pub vault_dir: PathBuf,
-    pub password: String,
+    /// Kept for backup/restore, which need the original password. Zeroized on drop.
+    pub password: Zeroizing<String>,
     pub master_key: Vec<u8>,
+    pub output: Output,
 }
 
 impl Session {
     /// Open an existing vault. Derives the master key once and validates the vault.
-    pub fn open(vault_dir: PathBuf, password: &str) -> anyhow::Result<Self> {
+    pub fn open(vault_dir: PathBuf, password: &str, output: Output) -> anyhow::Result<Self> {
         if !vault_dir.join("databases").join("librecrate.db").exists() {
-            anyhow::bail!("no vault found at {}", vault_dir.display());
+            return Err(CliError::vault_not_found(format!(
+                "no vault found at {}",
+                vault_dir.display()
+            )));
         }
-        let master_key = util::resolve_master_key(&vault_dir, password)?;
+        let master_key = util::resolve_master_key(&vault_dir, password)
+            .map_err(|e| CliError::auth(format!("Could not unlock vault: {e}")))?;
         Ok(Self {
             vault_dir,
-            password: password.to_string(),
+            password: Zeroizing::new(password.to_string()),
             master_key,
+            output,
         })
     }
 

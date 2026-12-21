@@ -14,13 +14,16 @@ pub struct RestoreArgs {
 
 pub fn run(session: &Session, args: RestoreArgs) -> anyhow::Result<()> {
     let backup_data = std::fs::read(&args.backup)?;
-    let backup_pass = args.backup_password.as_deref().unwrap_or(&session.password);
+    let backup_pass = args
+        .backup_password
+        .as_deref()
+        .unwrap_or(session.password.as_str());
 
     let stats = vault_native::vault_ops::merge_vault_dir(
         &session.vault_dir,
         &backup_data,
         backup_pass,
-        &session.password,
+        session.password.as_str(),
     )?;
 
     println!("Restored from backup");

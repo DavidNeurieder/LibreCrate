@@ -1,5 +1,7 @@
 pub mod backup;
+pub mod collection;
 pub mod delete;
+pub mod document;
 pub mod help;
 pub mod import;
 pub mod init;
@@ -7,4 +9,5 @@ pub mod list;
 pub mod open;
 pub mod restore;
 pub mod search;
+pub mod tag;
 pub mod util;

@@ -1,112 +1,331 @@
 use anyhow::Result;
+use rustyline::completion::{Completer, Pair};
 use rustyline::error::ReadlineError;
-use rustyline::DefaultEditor;
+use rustyline::highlight::Highlighter;
+use rustyline::hint::Hinter;
+use rustyline::history::DefaultHistory;
+use rustyline::validate::Validator;
+use rustyline::{Config, Context, Editor, Helper};
+
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use crate::commands;
+use crate::output::{Output, OutputFormat};
 use crate::session::Session;
 
-pub fn run(vault_dir: PathBuf, password: &str) -> Result<()> {
-    let session = Session::open(vault_dir, password)?;
+const COMMANDS: &[&str] = &[
+    "help",
+    "list",
+    "import",
+    "open",
+    "delete",
+    "search",
+    "backup",
+    "restore",
+    "init",
+    "collection",
+    "tag",
+    "rename",
+    "favorite",
+    "info",
+    "export",
+    "preview",
+    "status",
+    "history",
+    "clear",
+    "output",
+    "quit",
+    "exit",
+];
 
-    println!("\nLibreCrate v0.1.0 — interactive mode\nType 'help' for commands, 'quit' to exit.\n");
+struct ReplHelper;
 
-    let mut rl = DefaultEditor::new()?;
-    let _ = rl.load_history(".librecrate_history");
+impl Helper for ReplHelper {}
+
+impl Completer for ReplHelper {
+    type Candidate = Pair;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        _ctx: &Context<'_>,
+    ) -> rustyline::Result<(usize, Vec<Pair>)> {
+        let start = line[..pos]
+            .rfind(char::is_whitespace)
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        let word = &line[start..pos];
+        let candidates: Vec<&str> = if start == 0 {
+            COMMANDS.to_vec()
+        } else {
+            match line.split_whitespace().next().unwrap_or("") {
+                "collection" | "tag" => vec!["list", "create", "delete", "add", "remove"],
+                "output" => vec!["table", "json"],
+                _ => Vec::new(),
+            }
+        };
+        Ok((
+            start,
+            candidates
+                .into_iter()
+                .filter(|candidate| candidate.starts_with(word))
+                .map(|candidate| Pair {
+                    display: candidate.to_string(),
+                    replacement: candidate.to_string(),
+                })
+                .collect(),
+        ))
+    }
+}
+
+impl Highlighter for ReplHelper {
+    fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
+        let first = line.split_whitespace().next().unwrap_or("");
+        if COMMANDS.contains(&first) {
+            Cow::Owned(format!("\x1b[36m{first}\x1b[0m{}", &line[first.len()..]))
+        } else {
+            Cow::Borrowed(line)
+        }
+    }
+}
+
+impl Hinter for ReplHelper {
+    type Hint = String;
+}
+
+impl Validator for ReplHelper {}
+
+fn history_path() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("librecrate")
+        .join("history")
+}
+
+/// Password flags must never be persisted in the REPL history.
+fn is_sensitive(line: &str) -> bool {
+    shlex::split(line)
+        .map(|args| {
+            args.iter().any(|arg| {
+                matches!(
+                    arg.as_str(),
+                    "-p" | "--password" | "-P" | "--backup-password"
+                )
+            })
+        })
+        .unwrap_or(false)
+}
+
+pub fn run(vault_dir: PathBuf, password: &str, output: Output) -> Result<()> {
+    let mut session = Session::open(vault_dir, password, output)?;
+
+    println!(
+        "\nLibreCrate v{} - interactive mode",
+        env!("CARGO_PKG_VERSION")
+    );
+    println!("Vault: {}", session.vault_dir.display());
+    println!("Type 'help' for commands, 'quit' to exit.\n");
+
+    let mut rl: Editor<ReplHelper, DefaultHistory> = Editor::with_config(Config::default())?;
+    rl.set_helper(Some(ReplHelper));
+
+    let history = history_path();
+    if let Some(parent) = history.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = rl.load_history(&history);
+
+    let vault_label = session
+        .vault_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| session.vault_dir.display().to_string());
+    let prompt = format!("librecrate {vault_label} ❯ ");
 
     loop {
-        let readline = rl.readline("librecrate> ");
-        match readline {
+        match rl.readline(&prompt) {
             Ok(line) => {
                 let line = line.trim().to_string();
                 if line.is_empty() {
                     continue;
                 }
-                let _ = rl.add_history_entry(&line);
-                match dispatch(&session, &line) {
+
+                match line.as_str() {
+                    "quit" | "exit" | ":q" => break,
+                    "history" => {
+                        for entry in rl.history().iter() {
+                            println!("{entry}");
+                        }
+                        continue;
+                    }
+                    "clear" => {
+                        use std::io::Write;
+                        print!("\x1b[2J\x1b[H");
+                        let _ = std::io::stdout().flush();
+                        continue;
+                    }
+                    _ => {}
+                }
+
+                if !is_sensitive(&line) {
+                    let _ = rl.add_history_entry(&line);
+                }
+
+                match dispatch(&mut session, &line) {
                     Ok(()) => {}
-                    Err(e) => eprintln!("Error: {}", e),
+                    Err(error) => eprintln!("Error: {error:#}"),
                 }
             }
             Err(ReadlineError::Interrupted) => {}
             Err(ReadlineError::Eof) => break,
-            Err(e) => {
-                eprintln!("Readline error: {}", e);
+            Err(error) => {
+                eprintln!("Readline error: {error}");
                 break;
             }
         }
     }
 
-    let _ = rl.save_history(".librecrate_history");
+    let _ = rl.save_history(&history);
     Ok(())
 }
 
-fn dispatch(session: &Session, line: &str) -> Result<()> {
+fn dispatch(session: &mut Session, line: &str) -> Result<()> {
     let args = shlex::split(line).ok_or_else(|| anyhow::anyhow!("failed to parse input"))?;
     if args.is_empty() {
         return Ok(());
     }
 
     match args[0].as_str() {
-        "quit" | "exit" => std::process::exit(0),
         "help" => {
             println!("{}", commands::help::HELP_TEXT);
         }
-        "list" => {
+        "list" | "ls" => {
             commands::list::run(session, commands::list::ListArgs)?;
         }
-        "import" => {
-            let files = args[1..].iter().map(std::path::PathBuf::from).collect();
-            commands::import::run(session, commands::import::ImportArgs { files })?;
+        "import" | "add" => {
+            let mut files = Vec::new();
+            let mut recursive = false;
+            let mut dry_run = false;
+            let mut file_type = None;
+            let mut index = 1;
+            while index < args.len() {
+                match args[index].as_str() {
+                    "-r" | "--recursive" => recursive = true,
+                    "--dry-run" => dry_run = true,
+                    "--type" => {
+                        index += 1;
+                        file_type = args.get(index).cloned();
+                    }
+                    other => files.push(PathBuf::from(other)),
+                }
+                index += 1;
+            }
+            if files.is_empty() {
+                anyhow::bail!("usage: import <files-or-dirs...> [-r] [--type ext] [--dry-run]");
+            }
+            commands::import::run(
+                session,
+                commands::import::ImportArgs {
+                    files,
+                    recursive,
+                    file_type,
+                    dry_run,
+                },
+            )?;
         }
         "open" => {
-            if args.len() < 2 {
-                anyhow::bail!("usage: open <name>");
-            }
-            commands::open::run(
-                session,
-                commands::open::OpenArgs {
-                    name: args[1].clone(),
-                },
-            )?;
+            let name = args
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("usage: open <name|id>"))?;
+            commands::open::run(session, commands::open::OpenArgs { name: name.clone() })?;
         }
-        "delete" => {
-            if args.len() < 2 {
-                anyhow::bail!("usage: delete <name>");
-            }
-            commands::delete::run(
-                session,
-                commands::delete::DeleteArgs {
-                    name: args[1].clone(),
-                },
-            )?;
+        "delete" | "rm" => {
+            let name = args
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("usage: delete <name|id>"))?;
+            commands::delete::run(session, commands::delete::DeleteArgs { name: name.clone() })?;
         }
-        "search" => {
-            if args.len() < 2 {
-                anyhow::bail!("usage: search <query>");
+        "search" | "find" => {
+            let mut search = commands::search::SearchArgs {
+                query: String::new(),
+                file_type: None,
+                tag: None,
+                collection: None,
+                favorite: false,
+                since: None,
+                sort: commands::search::SearchSort::Relevance,
+                limit: 20,
+            };
+            let mut query_parts = Vec::new();
+            let mut index = 1;
+            while index < args.len() {
+                match args[index].as_str() {
+                    "--type" => {
+                        index += 1;
+                        search.file_type = args.get(index).cloned();
+                    }
+                    "--tag" => {
+                        index += 1;
+                        search.tag = args.get(index).cloned();
+                    }
+                    "--collection" => {
+                        index += 1;
+                        search.collection = args.get(index).cloned();
+                    }
+                    "--favorite" => search.favorite = true,
+                    "--since" => {
+                        index += 1;
+                        search.since = args.get(index).cloned();
+                    }
+                    "--sort" => {
+                        index += 1;
+                        search.sort = match args.get(index).map(String::as_str) {
+                            Some("title") => commands::search::SearchSort::Title,
+                            Some("imported") => commands::search::SearchSort::Imported,
+                            Some("opened") => commands::search::SearchSort::Opened,
+                            _ => commands::search::SearchSort::Relevance,
+                        };
+                    }
+                    "--limit" => {
+                        index += 1;
+                        search.limit = args
+                            .get(index)
+                            .and_then(|value| value.parse().ok())
+                            .unwrap_or(20);
+                    }
+                    other => query_parts.push(other.to_string()),
+                }
+                index += 1;
             }
-            let query = args[1..].join(" ");
-            commands::search::run(session, commands::search::SearchArgs { query })?;
+            search.query = query_parts.join(" ");
+            if search.query.is_empty() {
+                anyhow::bail!("usage: search <query> [--type --tag --collection --favorite --since --sort --limit]");
+            }
+            commands::search::run(session, search)?;
         }
         "backup" => {
-            let output = parse_flag(&args, "-o")?;
+            let output = parse_flag_opt(&args, "-o")
+                .or_else(|| parse_flag_opt(&args, "--output"))
+                .ok_or_else(|| anyhow::anyhow!("usage: backup -o <file>"))?;
             commands::backup::run(
                 session,
                 commands::backup::BackupArgs {
-                    output: std::path::PathBuf::from(output),
+                    output: PathBuf::from(output),
                 },
             )?;
         }
         "restore" => {
-            if args.len() < 2 {
-                anyhow::bail!("usage: restore <backup-file> [-P <password>]");
-            }
-            let backup = std::path::PathBuf::from(&args[1]);
-            let backup_password = parse_flag_opt(&args, "-P");
+            let backup = args
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("usage: restore <backup-file> [-P <password>]"))?;
+            let backup_password =
+                parse_flag_opt(&args, "-P").or_else(|| parse_flag_opt(&args, "--backup-password"));
             commands::restore::run(
                 session,
                 commands::restore::RestoreArgs {
-                    backup,
+                    backup: PathBuf::from(backup),
                     backup_password,
                 },
             )?;
@@ -115,9 +334,9 @@ fn dispatch(session: &Session, line: &str) -> Result<()> {
             if args.len() < 3 {
                 anyhow::bail!("usage: init <dir> -p <password> [--from <source>]");
             }
-            let dir = std::path::PathBuf::from(&args[1]);
+            let dir = PathBuf::from(&args[1]);
             let password = parse_flag(&args, "-p")?;
-            let from = parse_flag_opt(&args, "--from").map(std::path::PathBuf::from);
+            let from = parse_flag_opt(&args, "--from").map(PathBuf::from);
             commands::init::run(commands::init::InitArgs {
                 dir,
                 password,
@@ -125,27 +344,133 @@ fn dispatch(session: &Session, line: &str) -> Result<()> {
             })?;
             println!("Switch to the new vault by restarting LibreCrate.");
         }
+        "collection" => commands::collection::run_repl(session, &args[1..])?,
+        "tag" => commands::tag::run_repl(session, &args[1..])?,
+        "rename" => {
+            if args.len() < 3 {
+                anyhow::bail!("usage: rename <name|id> <new title>");
+            }
+            commands::document::rename(
+                session,
+                commands::document::RenameArgs {
+                    name: args[1].clone(),
+                    new_title: args[2..].join(" "),
+                },
+            )?;
+        }
+        "favorite" => {
+            let name = args
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("usage: favorite <name|id>"))?;
+            commands::document::favorite(
+                session,
+                commands::document::FavoriteArgs { name: name.clone() },
+            )?;
+        }
+        "info" => {
+            let name = args
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("usage: info <name|id>"))?;
+            commands::document::info(session, commands::document::InfoArgs { name: name.clone() })?;
+        }
+        "export" => {
+            if args.len() < 3 {
+                anyhow::bail!("usage: export <name|id> <output-path>");
+            }
+            commands::document::export(
+                session,
+                commands::document::ExportArgs {
+                    name: args[1].clone(),
+                    output: PathBuf::from(&args[2]),
+                },
+            )?;
+        }
+        "preview" => {
+            let name = args
+                .get(1)
+                .ok_or_else(|| anyhow::anyhow!("usage: preview <name|id>"))?;
+            commands::document::preview(
+                session,
+                commands::document::PreviewArgs { name: name.clone() },
+            )?;
+        }
+        "status" => status(session)?,
+        "output" => match args.get(1).map(String::as_str) {
+            Some("json") => session.output.format = OutputFormat::Json,
+            Some("table") => session.output.format = OutputFormat::Table,
+            _ => println!("usage: output <table|json>"),
+        },
         other => {
-            eprintln!(
-                "Unknown command: '{}'. Type 'help' for available commands.",
-                other
-            );
+            eprintln!("Unknown command: '{other}'. Type 'help' for available commands.");
         }
     }
 
     Ok(())
 }
 
-fn parse_flag(args: &[String], flag: &str) -> Result<String> {
-    let pos = args.iter().position(|a| a == flag);
-    match pos {
-        Some(i) if i + 1 < args.len() => Ok(args[i + 1].clone()),
-        Some(_) => anyhow::bail!("flag '{}' requires a value", flag),
-        None => anyhow::bail!("missing required flag '{}'", flag),
+fn status(session: &Session) -> Result<()> {
+    let conn = session.open_db()?;
+    let documents = vault_native::db::queries::list_documents(&conn)?;
+    let collections = vault_native::db::queries::list_collections(&conn)?;
+    let tags = vault_native::db::queries::list_tags(&conn)?;
+    let favorites = documents.iter().filter(|doc| doc.is_favorite).count();
+    let storage: i64 = documents.iter().map(|doc| doc.file_size).sum();
+
+    if session.output.json() {
+        session.output.print_json(&serde_json::json!({
+            "vault": session.vault_dir.to_string_lossy(),
+            "status": "unlocked",
+            "documents": documents.len(),
+            "collections": collections.len(),
+            "tags": tags.len(),
+            "favorites": favorites,
+            "storage": storage,
+            "encryption": "AES-256-GCM",
+        }));
+    } else {
+        println!("{:<13} {}", "Vault:", session.vault_dir.display());
+        println!("{:<13} Unlocked", "Status:");
+        println!("{:<13} {}", "Documents:", documents.len());
+        println!("{:<13} {}", "Collections:", collections.len());
+        println!("{:<13} {}", "Tags:", tags.len());
+        println!("{:<13} {}", "Favorites:", favorites);
+        println!("{:<13} {}", "Storage:", human_size(storage as u64));
+        println!("{:<13} AES-256-GCM", "Encryption:");
+    }
+    Ok(())
+}
+
+fn human_size(bytes: u64) -> String {
+    if bytes >= 1_073_741_824 {
+        format!("{:.2} GB", bytes as f64 / 1_073_741_824.0)
+    } else if bytes >= 1_048_576 {
+        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
     }
 }
 
+fn parse_flag(args: &[String], flag: &str) -> Result<String> {
+    parse_flag_opt(args, flag).ok_or_else(|| anyhow::anyhow!("missing required flag '{flag}'"))
+}
+
 fn parse_flag_opt(args: &[String], flag: &str) -> Option<String> {
-    let pos = args.iter().position(|a| a == flag);
-    pos.and_then(|i| args.get(i + 1).cloned())
+    let pos = args.iter().position(|arg| arg == flag)?;
+    args.get(pos + 1).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_flags_are_sensitive() {
+        assert!(is_sensitive("init /tmp/v -p secret"));
+        assert!(is_sensitive("restore b.bak -P secret"));
+        assert!(is_sensitive("list /tmp/v --password secret"));
+        assert!(!is_sensitive("list /tmp/v"));
+        assert!(!is_sensitive("search password management"));
+    }
 }
