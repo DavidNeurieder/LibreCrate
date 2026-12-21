@@ -309,37 +309,26 @@ mod linux {
     fn decode_file_uri(uri: &str) -> PathBuf {
         let path = uri.strip_prefix("file://").unwrap_or(uri);
         // Handle file://localhost/path -> /path
-        let path = if let Some(rest) = path.strip_prefix("localhost/") {
-            rest
-        } else {
-            path
+        let path = match path.strip_prefix("localhost") {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => rest,
+            _ => path,
         };
 
-        let mut bytes = Vec::with_capacity(path.len());
-        let mut iter = path.bytes();
-        while let Some(b) = iter.next() {
-            if b == b'%' {
-                let hi = iter.next().and_then(hex_val);
-                let lo = iter.next().and_then(hex_val);
-                if let (Some(h), Some(l)) = (hi, lo) {
-                    bytes.push((h << 4) | l);
-                } else {
-                    // Invalid percent encoding; push literal bytes
-                    bytes.push(b);
-                    if let Some(c) = hi {
-                        bytes.push(c);
-                    }
-                    if let Some(c) = lo {
-                        bytes.push(c);
-                    }
+        let bytes = path.as_bytes();
+        let mut decoded = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    decoded.push((hi << 4) | lo);
+                    i += 3;
+                    continue;
                 }
-            } else if b == b'+' {
-                bytes.push(b' ');
-            } else {
-                bytes.push(b);
             }
+            decoded.push(bytes[i]);
+            i += 1;
         }
-        PathBuf::from(String::from_utf8_lossy(&bytes).as_ref())
+        PathBuf::from(String::from_utf8_lossy(&decoded).into_owned())
     }
 
     fn hex_val(b: u8) -> Option<u8> {
@@ -353,5 +342,43 @@ mod linux {
 
     fn intern_atom(conn: &RustConnection, name: &[u8]) -> Result<Atom, Box<dyn std::error::Error>> {
         Ok(conn.intern_atom(false, name)?.reply()?.atom)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn decodes_plain_and_encoded_file_uris() {
+            assert_eq!(
+                decode_file_uri("file:///home/user/My%20Book.pdf"),
+                PathBuf::from("/home/user/My Book.pdf")
+            );
+            assert_eq!(
+                decode_file_uri("file://localhost/tmp/a.pdf"),
+                PathBuf::from("/tmp/a.pdf")
+            );
+            assert_eq!(
+                decode_file_uri("/tmp/plain.pdf"),
+                PathBuf::from("/tmp/plain.pdf")
+            );
+            assert_eq!(
+                decode_file_uri("file:///tmp/100%25.pdf"),
+                PathBuf::from("/tmp/100%.pdf")
+            );
+            // Invalid escapes are kept literally instead of dropping characters.
+            assert_eq!(
+                decode_file_uri("file:///tmp/a%zz.pdf"),
+                PathBuf::from("/tmp/a%zz.pdf")
+            );
+        }
+
+        #[test]
+        fn pending_queue_is_shared() {
+            let dnd = Dnd::new();
+            let pending = dnd.pending();
+            pending.lock().unwrap().push_back(PathBuf::from("/tmp/a"));
+            assert_eq!(dnd.pending().lock().unwrap().len(), 1);
+        }
     }
 }
