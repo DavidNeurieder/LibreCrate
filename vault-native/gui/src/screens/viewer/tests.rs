@@ -1009,3 +1009,24 @@ fn test_search_document_collects_snippets_and_highlights() {
         assert!((0.0..=1.0).contains(&rect.x0) && (0.0..=1.0).contains(&rect.y1));
     }
 }
+
+#[test]
+fn test_page_input_and_first_last_navigation() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+
+    let _ = state.update(Message::PageInputChanged("2".into()));
+    assert_eq!(state.page_input, "2");
+    let _ = state.update(Message::PageInputSubmit);
+    assert!(state.page_input.is_empty());
+
+    let _ = state.update(Message::PageInputChanged("not a page".into()));
+    let _ = state.update(Message::PageInputSubmit);
+    assert!(state.page_input.is_empty());
+
+    state.render_limit = 1;
+    let _ = state.update(Message::JumpToLastPage);
+    assert_eq!(state.render_limit, state.page_count);
+    let _ = state.update(Message::JumpToFirstPage);
+}

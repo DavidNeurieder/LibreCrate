@@ -84,6 +84,10 @@ pub enum Message {
     ViewportChanged(f32, f32),
     ScrollBy(f32),
     ScrollPage(i8),
+    JumpToFirstPage,
+    JumpToLastPage,
+    PageInputChanged(String),
+    PageInputSubmit,
     ZoomIn,
     ZoomOut,
     ResetZoom,
@@ -187,6 +191,7 @@ pub struct State {
     search_snippets: HashMap<usize, String>,
     search_highlights: HashMap<usize, Vec<RelativeRect>>,
     search_results_open: bool,
+    page_input: String,
     outline: Vec<PdfOutlineEntry>,
     outline_open: bool,
     thumbnail_pages: HashMap<usize, image::Handle>,
@@ -445,6 +450,7 @@ impl State {
             search_snippets: HashMap::new(),
             search_highlights: HashMap::new(),
             search_results_open: false,
+            page_input: String::new(),
             outline: Vec::new(),
             outline_open: false,
             thumbnail_pages: HashMap::new(),
@@ -666,6 +672,31 @@ impl State {
             Message::ScrollPage(dir) => self
                 .scroll_to_y(self.viewport_y + dir as f32 * self.viewport_visible)
                 .unwrap_or_else(Task::none),
+            Message::JumpToFirstPage => self.jump_to(0, 0.0),
+            Message::JumpToLastPage => {
+                if self.page_count > 0 {
+                    self.jump_to(self.page_count - 1, 0.0)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::PageInputChanged(value) => {
+                self.page_input = value;
+                Task::none()
+            }
+            Message::PageInputSubmit => {
+                let page = self
+                    .page_input
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .map(|page| page.clamp(1, self.page_count.max(1)) - 1);
+                self.page_input.clear();
+                match page {
+                    Some(page) if self.page_count > 0 => self.jump_to(page, 0.0),
+                    _ => Task::none(),
+                }
+            }
             Message::ZoomIn => self.set_zoom(self.zoom_index().saturating_add(1)),
             Message::ZoomOut => self.set_zoom(self.zoom_index().saturating_sub(1)),
             Message::ResetZoom => self.set_zoom(self.default_zoom_index()),
@@ -1216,6 +1247,13 @@ impl State {
                     .size(12)
                     .color(Color::from_rgb(0.6, 0.6, 0.65)),
             )
+            .push(
+                text_input("Page", &self.page_input)
+                    .on_input(Message::PageInputChanged)
+                    .on_submit(Message::PageInputSubmit)
+                    .width(Length::Fixed(60.0)),
+            )
+            .push(common::subtle_button("Go").on_press(Message::PageInputSubmit))
             .push(Space::new().width(Length::Fill))
             .push(
                 text_input("Search in this document…", &self.search_query)

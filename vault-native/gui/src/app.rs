@@ -453,9 +453,14 @@ fn library_keyboard_handler(
 
 fn viewer_keyboard_handler(
     event: iced::Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _window: iced::window::Id,
 ) -> Option<Message> {
+    // Text inputs and other focused widgets get arrow/Home/End keys first.
+    if status == iced::event::Status::Captured {
+        return None;
+    }
+
     let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
         key,
         modified_key,
@@ -513,6 +518,16 @@ fn viewer_keyboard_handler(
             iced::keyboard::Key::Named(key::Named::PageUp) => {
                 screens::viewer::Message::ScrollPage(-1)
             }
+            iced::keyboard::Key::Named(key::Named::ArrowRight) => {
+                screens::viewer::Message::ScrollPage(1)
+            }
+            iced::keyboard::Key::Named(key::Named::ArrowLeft) => {
+                screens::viewer::Message::ScrollPage(-1)
+            }
+            iced::keyboard::Key::Named(key::Named::Home) => {
+                screens::viewer::Message::JumpToFirstPage
+            }
+            iced::keyboard::Key::Named(key::Named::End) => screens::viewer::Message::JumpToLastPage,
             iced::keyboard::Key::Named(key::Named::Escape) => screens::viewer::Message::Back,
             iced::keyboard::Key::Named(key::Named::F11) => {
                 screens::viewer::Message::ToggleFullscreen
@@ -706,6 +721,42 @@ mod tests {
             ),
             Some(Message::Viewer(screens::viewer::Message::ScrollPage(-1)))
         ));
+        assert!(matches!(
+            viewer_keyboard_handler(
+                named(key::Named::ArrowRight),
+                iced::event::Status::Ignored,
+                wid()
+            ),
+            Some(Message::Viewer(screens::viewer::Message::ScrollPage(1)))
+        ));
+        assert!(matches!(
+            viewer_keyboard_handler(
+                named(key::Named::ArrowLeft),
+                iced::event::Status::Ignored,
+                wid()
+            ),
+            Some(Message::Viewer(screens::viewer::Message::ScrollPage(-1)))
+        ));
+        assert!(matches!(
+            viewer_keyboard_handler(named(key::Named::Home), iced::event::Status::Ignored, wid()),
+            Some(Message::Viewer(screens::viewer::Message::JumpToFirstPage))
+        ));
+        assert!(matches!(
+            viewer_keyboard_handler(named(key::Named::End), iced::event::Status::Ignored, wid()),
+            Some(Message::Viewer(screens::viewer::Message::JumpToLastPage))
+        ));
+    }
+
+    #[test]
+    fn captured_key_events_are_not_handled() {
+        use iced::keyboard::key;
+
+        assert!(viewer_keyboard_handler(
+            named(key::Named::ArrowDown),
+            iced::event::Status::Captured,
+            wid()
+        )
+        .is_none());
     }
 
     #[test]
