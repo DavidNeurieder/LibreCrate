@@ -13,6 +13,16 @@ pub struct Config {
     /// Last viewer zoom factor, restored when opening a document.
     #[serde(default = "default_viewer_zoom")]
     pub viewer_zoom: f32,
+    /// User-saved library searches.
+    #[serde(default)]
+    pub saved_searches: Vec<SavedSearch>,
+}
+
+/// A named library search persisted in `config.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSearch {
+    pub name: String,
+    pub query: String,
 }
 
 fn default_viewer_zoom() -> f32 {
@@ -29,6 +39,7 @@ impl Default for Config {
             sort_by: "imported_at".to_string(),
             sort_desc: true,
             viewer_zoom: default_viewer_zoom(),
+            saved_searches: Vec::new(),
         }
     }
 }
@@ -86,6 +97,7 @@ sort_desc = true
         )
         .expect("legacy config should parse");
         assert_eq!(config.viewer_zoom, 1.0);
+        assert!(config.saved_searches.is_empty());
         assert_eq!(config.theme, "dark");
     }
 }

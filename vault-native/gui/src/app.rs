@@ -50,6 +50,7 @@ pub enum Message {
     ThemeChanged(ThemePreference),
     ToggleFullscreen,
     ReaderZoomChanged(f32),
+    SavedSearchesChanged(Vec<crate::config::SavedSearch>),
 }
 
 pub struct App {
@@ -198,6 +199,13 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             };
             iced::window::latest().and_then(move |id| iced::window::set_mode(id, mode))
         }
+        Message::SavedSearchesChanged(saved) => {
+            app.config.saved_searches = saved;
+            if let Err(error) = app.config.save() {
+                tracing::warn!("Could not persist saved searches: {error}");
+            }
+            Task::none()
+        }
         Message::ReaderZoomChanged(zoom) => {
             app.config.viewer_zoom = zoom;
             if let Err(error) = app.config.save() {
@@ -275,7 +283,8 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
             Task::none()
         }
         Navigation::Library(vault) => {
-            let (state, task) = screens::library::State::new(Arc::clone(&vault));
+            let (mut state, task) = screens::library::State::new(Arc::clone(&vault));
+            state.set_saved_searches(app.config.saved_searches.clone());
             app.screen = Screen::Library(state);
             match app.pending_open.take() {
                 Some(path) => Task::batch([task, update(app, Message::FileDropped(path))]),

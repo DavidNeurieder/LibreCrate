@@ -2,6 +2,7 @@ use iced::widget::{column, container, scrollable, text, Column, Space};
 use iced::{Element, Length, Padding};
 use vault_native::db::queries::{CollectionRow, TagRow};
 
+use crate::config::SavedSearch;
 use crate::screens::library::{self, LibraryFilter};
 use crate::widgets::common;
 
@@ -10,6 +11,7 @@ pub struct SidebarData<'a> {
     pub selected: &'a LibraryFilter,
     pub collections: &'a [CollectionRow],
     pub tags: &'a [TagRow],
+    pub saved_searches: &'a [SavedSearch],
     pub total: usize,
     pub favorites: usize,
     pub recent: usize,
@@ -114,6 +116,26 @@ pub fn view(data: SidebarData<'_>) -> Element<'_, library::Message> {
                     name: tag.name.clone(),
                 }),
             ));
+        }
+    }
+
+    if !data.saved_searches.is_empty() {
+        nav = nav.push(section("SAVED SEARCHES"));
+        for saved in data.saved_searches {
+            nav = nav.push(
+                iced::widget::row![
+                    common::nav_item(
+                        saved.name.as_str(),
+                        None,
+                        false,
+                        library::Message::RunSavedSearch(saved.query.clone()),
+                    ),
+                    common::subtle_button("×")
+                        .on_press(library::Message::RemoveSavedSearch(saved.query.clone())),
+                ]
+                .spacing(4)
+                .align_y(iced::Alignment::Center),
+            );
         }
     }
 

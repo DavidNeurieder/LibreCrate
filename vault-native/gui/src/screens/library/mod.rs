@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::Navigation;
+use crate::config::SavedSearch;
 use crate::theme::tokens;
 use crate::vault::Vault;
 use crate::widgets::{common, document_card, sidebar};
@@ -226,6 +227,9 @@ pub enum Message {
     ClearSearch,
     FocusSearch,
     Escape,
+    SaveSearch,
+    RunSavedSearch(String),
+    RemoveSavedSearch(String),
     SortChanged(SortOption),
     FilterChanged(TypeFilter),
     FilterSelected(LibraryFilter),
@@ -286,6 +290,7 @@ pub struct State {
     pub selected: HashSet<String>,
     pub context_menu_id: Option<String>,
     pub last_deletion: Option<DeletionBatch>,
+    pub saved_searches: Vec<SavedSearch>,
     next_delete_token: u64,
     pub pending_delete_selected: bool,
     pub collections: Vec<CollectionRow>,
@@ -315,6 +320,7 @@ impl State {
             selected: HashSet::new(),
             context_menu_id: None,
             last_deletion: None,
+            saved_searches: Vec::new(),
             next_delete_token: 0,
             pending_delete_selected: false,
             collections: Vec::new(),
@@ -341,6 +347,11 @@ impl State {
             },
             |result| crate::app::Message::Library(Message::DocumentsLoaded(result)),
         )
+    }
+
+    /// Seed the persisted saved searches after construction.
+    pub fn set_saved_searches(&mut self, saved: Vec<SavedSearch>) {
+        self.saved_searches = saved;
     }
 
     fn reload_taxonomy(&self) -> Task<crate::app::Message> {
@@ -442,6 +453,30 @@ impl State {
                 self.search_query.clear();
                 self.search_results = None;
                 Task::none()
+            }
+            Message::SaveSearch => {
+                let query = self.search_query.trim().to_string();
+                if query.is_empty() || self.saved_searches.iter().any(|saved| saved.query == query)
+                {
+                    return Task::none();
+                }
+                self.saved_searches.push(SavedSearch {
+                    name: query.clone(),
+                    query,
+                });
+                Task::done(crate::app::Message::SavedSearchesChanged(
+                    self.saved_searches.clone(),
+                ))
+            }
+            Message::RunSavedSearch(query) => {
+                self.search_query = query;
+                Task::done(crate::app::Message::Library(Message::Search))
+            }
+            Message::RemoveSavedSearch(query) => {
+                self.saved_searches.retain(|saved| saved.query != query);
+                Task::done(crate::app::Message::SavedSearchesChanged(
+                    self.saved_searches.clone(),
+                ))
             }
             Message::FocusSearch => {
                 iced::widget::operation::focus(iced::widget::Id::new(SEARCH_INPUT_ID))
@@ -974,6 +1009,14 @@ impl State {
                     .on_submit(Message::Search)
                     .width(Length::Fill),
                 clear_search,
+                if self.search_query.trim().is_empty() {
+                    row![].into()
+                } else {
+                    let save_search: Element<'_, Message> = common::subtle_button("Save search")
+                        .on_press(Message::SaveSearch)
+                        .into();
+                    save_search
+                },
                 common::subtle_button(if self.selection_mode {
                     "Done"
                 } else {
@@ -1108,6 +1151,7 @@ impl State {
             selected: &self.filter,
             collections: &self.collections,
             tags: &self.tags,
+            saved_searches: &self.saved_searches,
             total: self.documents.len(),
             favorites: self.documents.iter().filter(|d| d.is_favorite).count(),
             recent: self

@@ -581,3 +581,25 @@ fn test_escape_clears_state_progressively() {
     assert!(!state.selection_mode);
     assert!(state.selected.is_empty());
 }
+
+#[test]
+fn test_saved_search_add_run_remove() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+
+    let _ = state.update(Message::SaveSearch);
+    assert!(state.saved_searches.is_empty(), "empty query is not saved");
+
+    state.search_query = "rust ownership".into();
+    let _ = state.update(Message::SaveSearch);
+    assert_eq!(state.saved_searches.len(), 1);
+
+    let _ = state.update(Message::SaveSearch);
+    assert_eq!(state.saved_searches.len(), 1, "duplicates are ignored");
+
+    let _ = state.update(Message::RunSavedSearch("pizza".into()));
+    assert_eq!(state.search_query, "pizza");
+
+    let _ = state.update(Message::RemoveSavedSearch("rust ownership".into()));
+    assert!(state.saved_searches.is_empty());
+}
