@@ -24,6 +24,7 @@ pub enum LibraryFilter {
     ContinueReading,
     Unread,
     RecentlyImported,
+    Duplicates,
     Collection { id: String, name: String },
     Tag { id: String, name: String },
 }
@@ -37,6 +38,7 @@ impl LibraryFilter {
             LibraryFilter::ContinueReading => "Continue reading".into(),
             LibraryFilter::Unread => "Unread".into(),
             LibraryFilter::RecentlyImported => "Recently imported".into(),
+            LibraryFilter::Duplicates => "Duplicates".into(),
             LibraryFilter::Collection { name, .. } => {
                 if name.is_empty() {
                     "Collection".into()
@@ -57,6 +59,7 @@ impl LibraryFilter {
             LibraryFilter::Recent => doc.last_opened_at > 0,
             LibraryFilter::ContinueReading => doc.current_page > 0,
             LibraryFilter::Unread => doc.last_opened_at == 0,
+            LibraryFilter::Duplicates => true,
             LibraryFilter::RecentlyImported => {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -195,6 +198,25 @@ impl std::fmt::Display for TagOption {
     }
 }
 
+/// How long a deletion can be undone before it is committed to the vault.
+const DELETE_UNDO_SECONDS: u64 = 8;
+
+/// A deletion that is staged in memory and can still be undone.
+pub struct DeletionBatch {
+    pub token: u64,
+    pub documents: Vec<DocumentRow>,
+    pub thumbnails: Vec<(String, image::Handle)>,
+}
+
+/// Actions available from a document's right-click menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextAction {
+    Open,
+    ToggleFavorite,
+    Details,
+    Delete,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     SearchChanged(String),
@@ -207,6 +229,11 @@ pub enum Message {
     ToggleSelectionMode,
     ToggleSelected(String),
     ClearSelection,
+    ContextMenu(String),
+    CloseContextMenu,
+    ContextAction(String, ContextAction),
+    UndoDelete,
+    CommitDelete(u64),
     BatchFavorite,
     BatchDelete,
     BatchAssignCollection(CollectionOption),
@@ -253,6 +280,9 @@ pub struct State {
     pub view_mode: ViewMode,
     pub selection_mode: bool,
     pub selected: HashSet<String>,
+    pub context_menu_id: Option<String>,
+    pub last_deletion: Option<DeletionBatch>,
+    next_delete_token: u64,
     pub pending_delete_selected: bool,
     pub collections: Vec<CollectionRow>,
     pub tags: Vec<TagRow>,
@@ -279,6 +309,9 @@ impl State {
             view_mode: ViewMode::Grid,
             selection_mode: false,
             selected: HashSet::new(),
+            context_menu_id: None,
+            last_deletion: None,
+            next_delete_token: 0,
             pending_delete_selected: false,
             collections: Vec::new(),
             tags: Vec::new(),
@@ -330,11 +363,46 @@ impl State {
         Task::batch([collections, tags])
     }
 
+    fn stage_deletion(&mut self, documents: Vec<DocumentRow>) -> Task<crate::app::Message> {
+        if documents.is_empty() {
+            return Task::none();
+        }
+        let thumbnails: Vec<(String, image::Handle)> = documents
+            .iter()
+            .filter_map(|doc| {
+                self.thumbnails
+                    .remove(&doc.id)
+                    .map(|thumbnail| (doc.id.clone(), thumbnail))
+            })
+            .collect();
+        self.next_delete_token += 1;
+        let token = self.next_delete_token;
+        self.last_deletion = Some(DeletionBatch {
+            token,
+            documents,
+            thumbnails,
+        });
+        Task::perform(
+            async move {
+                tokio::time::sleep(std::time::Duration::from_secs(DELETE_UNDO_SECONDS)).await;
+            },
+            move |_| crate::app::Message::Library(Message::CommitDelete(token)),
+        )
+    }
+
     fn filtered_documents(&self) -> Vec<&DocumentRow> {
+        let duplicates =
+            (self.filter == LibraryFilter::Duplicates).then(|| duplicate_ids(&self.documents));
         self.documents
             .iter()
             .filter(|d| self.type_filter.matches_mime(&d.mime_type))
             .filter(|d| self.filter.matches(d))
+            .filter(|d| {
+                duplicates
+                    .as_ref()
+                    .map(|ids| ids.contains(&d.id))
+                    .unwrap_or(true)
+            })
             .filter(|d| {
                 self.tag_document_ids
                     .as_ref()
@@ -440,6 +508,24 @@ impl State {
                 self.selected.clear();
                 Task::none()
             }
+            Message::ContextMenu(id) => {
+                self.context_menu_id = Some(id);
+                Task::none()
+            }
+            Message::CloseContextMenu => {
+                self.context_menu_id = None;
+                Task::none()
+            }
+            Message::ContextAction(id, action) => {
+                self.context_menu_id = None;
+                let message = match action {
+                    ContextAction::Open => Message::OpenDocument(id),
+                    ContextAction::ToggleFavorite => Message::ToggleFavorite(id),
+                    ContextAction::Details => Message::ShowDocumentInfo(id),
+                    ContextAction::Delete => Message::RequestDelete(id),
+                };
+                Task::done(crate::app::Message::Library(message))
+            }
             Message::BatchFavorite => {
                 let ids: Vec<String> = self.selected.iter().cloned().collect();
                 for doc in self.documents.iter_mut().filter(|d| ids.contains(&d.id)) {
@@ -487,17 +573,14 @@ impl State {
             Message::ConfirmDeleteSelected => {
                 self.pending_delete_selected = false;
                 let ids: Vec<String> = self.selected.drain().collect();
+                let docs: Vec<DocumentRow> = self
+                    .documents
+                    .iter()
+                    .filter(|d| ids.contains(&d.id))
+                    .cloned()
+                    .collect();
                 self.documents.retain(|d| !ids.contains(&d.id));
-                for id in &ids {
-                    self.thumbnails.remove(id);
-                }
-                let vault = self.vault.clone();
-                std::thread::spawn(move || {
-                    for id in ids {
-                        let _ = vault.delete_document(&id);
-                    }
-                });
-                Task::none()
+                self.stage_deletion(docs)
             }
             Message::Search => {
                 if self.search_query.is_empty() {
@@ -551,12 +634,39 @@ impl State {
             Message::ConfirmDelete(id) => {
                 self.pending_delete_id = None;
                 self.selected.remove(&id);
+                let doc = self.documents.iter().find(|d| d.id == id).cloned();
                 self.documents.retain(|d| d.id != id);
-                self.thumbnails.remove(&id);
-                let vault = self.vault.clone();
-                std::thread::spawn(move || {
-                    let _ = vault.delete_document(&id);
-                });
+                match doc {
+                    Some(doc) => self.stage_deletion(vec![doc]),
+                    None => Task::none(),
+                }
+            }
+            Message::UndoDelete => {
+                if let Some(batch) = self.last_deletion.take() {
+                    for (id, thumbnail) in batch.thumbnails {
+                        self.thumbnails.insert(id, thumbnail);
+                    }
+                    self.documents.extend(batch.documents);
+                    Self::sorted_documents(&mut self.documents, self.sort_option);
+                }
+                Task::none()
+            }
+            Message::CommitDelete(token) => {
+                let is_current = self
+                    .last_deletion
+                    .as_ref()
+                    .map(|batch| batch.token == token)
+                    .unwrap_or(false);
+                if is_current {
+                    if let Some(batch) = self.last_deletion.take() {
+                        let vault = self.vault.clone();
+                        std::thread::spawn(move || {
+                            for doc in batch.documents {
+                                let _ = vault.delete_document(&doc.id);
+                            }
+                        });
+                    }
+                }
                 Task::none()
             }
             Message::CancelDelete => {
@@ -995,6 +1105,7 @@ impl State {
                     now - d.imported_at < 7 * 24 * 3600
                 })
                 .count(),
+            duplicates: duplicate_ids(&self.documents).len(),
         });
 
         let collection_options: Vec<CollectionOption> = self
@@ -1015,6 +1126,18 @@ impl State {
             .collect();
 
         let mut content_area = column![toolbar, filter_bar];
+        if let Some(batch) = &self.last_deletion {
+            content_area = content_area.push(common::elevated_bar(
+                row![
+                    text(format!("{} document(s) deleted", batch.documents.len())).size(12),
+                    text("").width(Length::Fill),
+                    common::subtle_button("Undo").on_press(Message::UndoDelete),
+                ]
+                .spacing(10)
+                .align_y(iced::Alignment::Center)
+                .padding(iced::Padding::new(8.0).left(16.0).right(16.0)),
+            ));
+        }
         if !self.selected.is_empty() {
             let batch_bar = common::elevated_bar(
                 row![
@@ -1057,12 +1180,16 @@ impl State {
                 ..Default::default()
             });
 
+        let mut layers: Vec<Element<'_, Message>> = vec![page.into()];
+
+        if let Some(ref context_id) = self.context_menu_id {
+            if let Some(doc) = self.documents.iter().find(|d| d.id == *context_id) {
+                layers.push(self.context_menu(doc));
+            }
+        }
+
         if self.pending_delete_selected {
-            let overlay = Self::delete_selected_dialog(self.selected.len());
-            return iced::widget::stack![page, overlay]
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into();
+            layers.push(Self::delete_selected_dialog(self.selected.len()));
         }
 
         if let Some(ref delete_id) = self.pending_delete_id.clone() {
@@ -1072,15 +1199,58 @@ impl State {
                 .find(|d| d.id == *delete_id)
                 .map(|d| d.title.clone())
                 .unwrap_or_default();
-            let did = delete_id.clone();
-            let overlay = Self::delete_dialog(did, doc_name);
-            return iced::widget::stack![page, overlay]
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into();
+            layers.push(Self::delete_dialog(delete_id.clone(), doc_name));
         }
 
-        page.into()
+        if layers.len() == 1 {
+            layers.pop().expect("page layer")
+        } else {
+            iced::widget::stack(layers)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        }
+    }
+
+    fn context_menu<'a>(&self, doc: &'a DocumentRow) -> Element<'a, Message> {
+        let favorite_label = if doc.is_favorite {
+            "Remove favorite"
+        } else {
+            "Favorite"
+        };
+        let menu = column![
+            text(&doc.title).size(15),
+            common::muted(doc.mime_type.clone()).size(11),
+            common::subtle_button("Open")
+                .on_press(Message::ContextAction(doc.id.clone(), ContextAction::Open)),
+            common::subtle_button(favorite_label).on_press(Message::ContextAction(
+                doc.id.clone(),
+                ContextAction::ToggleFavorite
+            )),
+            common::subtle_button("Details").on_press(Message::ContextAction(
+                doc.id.clone(),
+                ContextAction::Details
+            )),
+            common::subtle_button("Delete").on_press(Message::ContextAction(
+                doc.id.clone(),
+                ContextAction::Delete
+            )),
+            common::subtle_button("Cancel").on_press(Message::CloseContextMenu),
+        ]
+        .spacing(8)
+        .padding(16)
+        .width(Length::Fixed(320.0));
+
+        container(container(menu).style(common::card_style()))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(iced::Background::Color(tokens(theme).overlay)),
+                ..Default::default()
+            })
+            .into()
     }
 
     fn meta_row<'a>(label: &'a str, value: String) -> Element<'a, Message> {
@@ -1311,6 +1481,25 @@ impl State {
             })
             .into()
     }
+}
+
+/// Ids of documents whose content hash appears more than once.
+fn duplicate_ids(docs: &[DocumentRow]) -> HashSet<String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for doc in docs {
+        if let Some(hash) = doc.content_hash.as_deref().filter(|h| !h.is_empty()) {
+            *counts.entry(hash).or_default() += 1;
+        }
+    }
+    docs.iter()
+        .filter(|doc| {
+            doc.content_hash
+                .as_deref()
+                .map(|hash| counts.get(hash).copied().unwrap_or(0) > 1)
+                .unwrap_or(false)
+        })
+        .map(|doc| doc.id.clone())
+        .collect()
 }
 
 fn format_file_size(bytes: i64) -> String {

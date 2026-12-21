@@ -16,6 +16,7 @@ pub struct SidebarData<'a> {
     pub continuing: usize,
     pub unread: usize,
     pub recently_imported: usize,
+    pub duplicates: usize,
 }
 
 fn section(label: &'static str) -> Element<'static, library::Message> {
@@ -66,6 +67,12 @@ pub fn view(data: SidebarData<'_>) -> Element<'_, library::Message> {
         Some(data.recently_imported),
         *selected == LibraryFilter::RecentlyImported,
         library::Message::FilterSelected(LibraryFilter::RecentlyImported),
+    ));
+    nav = nav.push(common::nav_item(
+        "Duplicates",
+        Some(data.duplicates),
+        *selected == LibraryFilter::Duplicates,
+        library::Message::FilterSelected(LibraryFilter::Duplicates),
     ));
 
     if !data.collections.is_empty() {

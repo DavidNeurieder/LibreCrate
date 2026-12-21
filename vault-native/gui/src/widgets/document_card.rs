@@ -168,6 +168,7 @@ pub fn view<'a>(
             .style(common::selectable_card_style(selected)),
     )
     .on_press(on_press)
+    .on_right_press(library::Message::ContextMenu(doc.id.clone()))
     .into()
 }
 
@@ -241,5 +242,6 @@ pub fn list_row<'a>(
             .style(common::selectable_card_style(selected)),
     )
     .on_press(on_press)
+    .on_right_press(library::Message::ContextMenu(doc.id.clone()))
     .into()
 }

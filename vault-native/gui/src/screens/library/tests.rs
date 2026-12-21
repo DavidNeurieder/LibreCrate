@@ -498,3 +498,64 @@ fn test_search_finds_documents_by_title_and_content() {
     // Empty query does not dispatch
     let _task = state.update(Message::Search);
 }
+
+#[test]
+fn test_duplicate_filter_groups_by_content_hash() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.documents = vec![
+        DocumentRow {
+            content_hash: Some("same".into()),
+            ..sample_doc("a", false, 0, 0, None)
+        },
+        DocumentRow {
+            content_hash: Some("same".into()),
+            ..sample_doc("b", false, 0, 0, None)
+        },
+        DocumentRow {
+            content_hash: Some("other".into()),
+            ..sample_doc("c", false, 0, 0, None)
+        },
+    ];
+    let _ = state.update(Message::FilterSelected(LibraryFilter::Duplicates));
+    let duplicates = state.filtered_documents();
+    assert_eq!(duplicates.len(), 2);
+    assert!(duplicates.iter().all(|d| d.id == "a" || d.id == "b"));
+}
+
+#[test]
+fn test_context_menu_opens_and_action_closes() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.documents = vec![sample_doc("a", false, 0, 0, None)];
+
+    let _ = state.update(Message::ContextMenu("a".into()));
+    assert_eq!(state.context_menu_id.as_deref(), Some("a"));
+
+    let _ = state.update(Message::ContextAction("a".into(), ContextAction::Details));
+    assert!(state.context_menu_id.is_none());
+}
+
+#[test]
+fn test_delete_can_be_undone_before_commit() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.documents = vec![
+        sample_doc("a", false, 0, 0, None),
+        sample_doc("b", false, 0, 0, None),
+    ];
+    state.selected = HashSet::from(["a".to_string()]);
+
+    let _ = state.update(Message::BatchDelete);
+    let _ = state.update(Message::ConfirmDeleteSelected);
+    assert_eq!(state.documents.len(), 1);
+    let token = state.last_deletion.as_ref().unwrap().token;
+
+    let _ = state.update(Message::UndoDelete);
+    assert_eq!(state.documents.len(), 2);
+    assert!(state.last_deletion.is_none());
+
+    // A stale commit token must not delete anything after undo.
+    let _ = state.update(Message::CommitDelete(token));
+    assert_eq!(state.documents.len(), 2);
+}
