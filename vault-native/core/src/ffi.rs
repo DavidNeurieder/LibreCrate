@@ -329,20 +329,7 @@ impl DbHandle {
             .conn
             .as_ref()
             .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
-        let results = crate::db::fts::search_with_all_matches(conn, &query)?;
-        Ok(results
-            .into_iter()
-            .map(|r| {
-                let page_matches = crate::db::fts::extract_page_matches(&r.highlighted);
-                crate::db::fts::MultiMatchResult {
-                    rank: r.rank,
-                    id: r.id,
-                    title: r.title,
-                    first_snippet: r.snippet,
-                    additional_matches: page_matches,
-                }
-            })
-            .collect())
+        Ok(crate::db::fts::search_grouped_matches(conn, &query)?)
     }
 
     pub fn search_in_document(

@@ -245,6 +245,105 @@ pub fn search_with_all_matches(conn: &Connection, query: &str) -> Result<Vec<Fts
     Ok(results)
 }
 
+/// Group all matching text segments by document, keeping each segment's page.
+///
+/// Unlike [`search_with_all_matches`], this does not collapse a document to its
+/// first matching row, so every matching page is reported with its stored
+/// location metadata instead of parsing `[PAGE=]` markers out of the text.
+pub fn search_grouped_matches(conn: &Connection, query: &str) -> Result<Vec<MultiMatchResult>> {
+    let mut results: Vec<MultiMatchResult> = Vec::new();
+    let mut index_by_id: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+
+    let mut stmt = conn.prepare(
+        "SELECT d.id, d.title, f.rank, s.page_number,
+                snippet(document_segments_fts, 0, '<b>', '</b>', '...', 64),
+                highlight(document_segments_fts, 0, '<b>', '</b>')
+         FROM document_segments_fts f
+         JOIN document_text_segments s ON s.id = f.rowid
+         JOIN documents d ON d.id = s.document_id
+         WHERE document_segments_fts MATCH ?1
+         ORDER BY f.rank
+         LIMIT 500",
+    )?;
+    let rows = stmt.query_map(params![query], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, f64>(2)?,
+            row.get::<_, Option<i32>>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+        ))
+    })?;
+    for row in rows.filter_map(|r| r.ok()) {
+        let (id, title, rank, page_number, snippet, highlighted) = row;
+        match index_by_id.get(&id) {
+            Some(&index) => {
+                let entry: &mut MultiMatchResult = &mut results[index];
+                entry.additional_matches.push(PageMatch {
+                    page_number: page_number.unwrap_or(0),
+                    snippet: truncate_around_match(&highlighted, 80),
+                });
+            }
+            None => {
+                index_by_id.insert(id.clone(), results.len());
+                results.push(MultiMatchResult {
+                    rank,
+                    id,
+                    title,
+                    first_snippet: snippet,
+                    additional_matches: Vec::new(),
+                });
+            }
+        }
+    }
+
+    for result in &mut results {
+        result.additional_matches.sort_by_key(|m| m.page_number);
+    }
+
+    // Documents matched only through their metadata still show up.
+    let mut stmt = conn.prepare(
+        "SELECT d.id, d.title, f.rank,
+                snippet(documents_meta_fts, 0, '<b>', '</b>', '...', 64)
+         FROM documents_meta_fts f
+         JOIN documents d ON d.rowid = f.rowid
+         WHERE documents_meta_fts MATCH ?1
+         ORDER BY f.rank
+         LIMIT 100",
+    )?;
+    let rows = stmt.query_map(params![query], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, f64>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+    for row in rows.filter_map(|r| r.ok()) {
+        let (id, title, rank, snippet) = row;
+        if !index_by_id.contains_key(&id) {
+            index_by_id.insert(id.clone(), results.len());
+            results.push(MultiMatchResult {
+                rank,
+                id,
+                title,
+                first_snippet: snippet,
+                additional_matches: Vec::new(),
+            });
+        }
+    }
+
+    results.sort_by(|a, b| {
+        a.rank
+            .partial_cmp(&b.rank)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    results.truncate(100);
+    Ok(results)
+}
+
 /// Extract per-page matches from FTS5 highlight() output.
 /// Splits by [PAGE=N] and [SECTION=N] markers, keeping only
 /// segments that contain `<b>` highlighted terms.
@@ -858,6 +957,71 @@ mod tests {
         assert_eq!(results[0].id, "doc1");
         assert!(results[0].snippet.contains("<b>"));
         assert!(results[0].highlighted.contains("<b>fox</b>"));
+    }
+
+    #[test]
+    fn test_search_grouped_matches_reports_every_page() {
+        let conn = setup_db();
+        insert_doc(&conn, "doc1", "Doc", "");
+        backfill_segments_from_text_content(
+            &conn,
+            "doc1",
+            "application/pdf",
+            "alpha one\n[PAGE=1]\nalpha two\n[PAGE=2]\nalpha three\n[PAGE=3]\n",
+        )
+        .unwrap();
+
+        let results = search_grouped_matches(&conn, "alpha").unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].first_snippet.contains("<b>alpha</b>"));
+        let pages: Vec<i32> = results[0]
+            .additional_matches
+            .iter()
+            .map(|m| m.page_number)
+            .collect();
+        assert_eq!(pages, vec![2, 3]);
+    }
+
+    #[test]
+    fn test_search_grouped_matches_epub_sections() {
+        let conn = setup_db();
+        insert_doc(&conn, "epub1", "Book", "");
+        backfill_segments_from_text_content(
+            &conn,
+            "epub1",
+            "application/epub+zip",
+            "chapter one alpha\n[SECTION=1]\nchapter two alpha\n[SECTION=2]\n",
+        )
+        .unwrap();
+
+        let results = search_grouped_matches(&conn, "alpha").unwrap();
+        assert_eq!(results.len(), 1);
+        let pages: Vec<i32> = results[0]
+            .additional_matches
+            .iter()
+            .map(|m| m.page_number)
+            .collect();
+        assert_eq!(pages, vec![2]);
+    }
+
+    #[test]
+    fn test_truncate_around_match_adds_ellipses() {
+        let text = format!("{} <b>needle</b> {}", "a".repeat(200), "b".repeat(300));
+        let out = truncate_around_match(&text, 80);
+        assert!(out.starts_with("..."), "got: {out}");
+        assert!(out.contains("<b>needle</b>"));
+        assert!(out.ends_with("..."), "got: {out}");
+    }
+
+    #[test]
+    fn test_search_grouped_matches_includes_metadata_only() {
+        let conn = setup_db();
+        insert_doc(&conn, "doc1", "Rust Handbook", "");
+
+        let results = search_grouped_matches(&conn, "Rust").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].id, "doc1");
+        assert!(results[0].additional_matches.is_empty());
     }
 
     #[test]

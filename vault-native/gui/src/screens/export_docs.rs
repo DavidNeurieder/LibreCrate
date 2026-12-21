@@ -312,3 +312,132 @@ impl State {
             .into()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault::tests::make_test_vault;
+
+    fn doc(id: &str, title: &str, file_name: &str) -> DocumentRow {
+        DocumentRow {
+            id: id.into(),
+            title: title.into(),
+            file_name: file_name.into(),
+            ..Default::default()
+        }
+    }
+
+    fn loaded_state() -> State {
+        let (mut state, _task) = State::new(make_test_vault());
+        state.loading = false;
+        state
+    }
+
+    #[test]
+    fn test_initial_state() {
+        let (state, _task) = State::new(make_test_vault());
+        assert!(state.loading);
+        assert!(!state.exporting);
+        assert!(state.documents.is_empty());
+        assert!(state.selected.is_empty());
+    }
+
+    #[test]
+    fn test_documents_loaded() {
+        let mut state = loaded_state();
+        let _ = state.update(Message::DocumentsLoaded(Ok(vec![doc("a", "A", "a.pdf")])));
+        assert!(!state.loading);
+        assert_eq!(state.documents.len(), 1);
+    }
+
+    #[test]
+    fn test_documents_loaded_error() {
+        let mut state = loaded_state();
+        let _ = state.update(Message::DocumentsLoaded(Err("db error".into())));
+        assert_eq!(state.error.as_deref(), Some("db error"));
+        assert!(!state.loading);
+    }
+
+    #[test]
+    fn test_toggle_document_and_select_all() {
+        let mut state = loaded_state();
+        state.documents = vec![doc("a", "A", "a.pdf"), doc("b", "B", "b.pdf")];
+
+        let _ = state.update(Message::ToggleDocument("a".into()));
+        assert_eq!(state.selected, vec!["a".to_string()]);
+        let _ = state.update(Message::ToggleDocument("a".into()));
+        assert!(state.selected.is_empty());
+
+        let _ = state.update(Message::ToggleSelectAll);
+        assert_eq!(state.selected.len(), 2);
+        let _ = state.update(Message::ToggleSelectAll);
+        assert!(state.selected.is_empty());
+    }
+
+    #[test]
+    fn test_select_all_respects_search_filter() {
+        let mut state = loaded_state();
+        state.documents = vec![
+            doc("a", "Rust Book", "rust.pdf"),
+            doc("b", "Cooking", "cooking.pdf"),
+        ];
+        state.search_query = "rust".into();
+        let _ = state.update(Message::ToggleSelectAll);
+        assert_eq!(state.selected, vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn test_export_without_selection_sets_error() {
+        let mut state = loaded_state();
+        let _ = state.update(Message::ExportSelected);
+        assert_eq!(state.error.as_deref(), Some("No documents selected"));
+        assert!(!state.exporting);
+    }
+
+    #[test]
+    fn test_export_complete_updates_state() {
+        let mut state = loaded_state();
+        state.exporting = true;
+        let _ = state.update(Message::ExportComplete(Ok("Exported 1 documents".into())));
+        assert!(!state.exporting);
+        assert_eq!(state.success.as_deref(), Some("Exported 1 documents"));
+
+        state.exporting = true;
+        let _ = state.update(Message::ExportComplete(Err("disk full".into())));
+        assert!(!state.exporting);
+        assert_eq!(state.error.as_deref(), Some("disk full"));
+    }
+
+    #[test]
+    fn test_view_states() {
+        let mut state = loaded_state();
+        {
+            let mut ui = iced_test::simulator(state.view());
+            assert!(ui.find("Export Documents").is_ok());
+            assert!(ui.find("Select All").is_ok());
+            assert!(ui.find("Search documents...").is_ok());
+            assert!(ui.find("Export 0 documents as ZIP").is_ok());
+        }
+
+        state.documents = vec![doc("a", "Alpha", "alpha.pdf")];
+        state.selected = vec!["a".into()];
+        {
+            let mut ui = iced_test::simulator(state.view());
+            assert!(ui.find("Alpha").is_ok());
+            assert!(ui.find("Export 1 document as ZIP").is_ok());
+        }
+
+        state.exporting = true;
+        let mut ui = iced_test::simulator(state.view());
+        assert!(ui.find("Exporting...").is_ok());
+    }
+
+    #[test]
+    fn test_ui_export_button_emits_message() {
+        let state = loaded_state();
+        let mut ui = iced_test::simulator(state.view());
+        ui.click("Export 0 documents as ZIP").unwrap();
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        assert!(msgs.iter().any(|m| matches!(m, Message::ExportSelected)));
+    }
+}

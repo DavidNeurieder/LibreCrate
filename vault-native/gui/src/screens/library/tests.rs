@@ -638,3 +638,109 @@ fn test_keep_newest_duplicates_stages_older_copies() {
     let batch = state.last_deletion.as_ref().unwrap();
     assert_eq!(batch.documents.len(), 2);
 }
+
+#[test]
+fn test_ui_sidebar_filters_emit_messages() {
+    for (label, expected) in [
+        ("Favorites", LibraryFilter::Favorites),
+        ("Unread", LibraryFilter::Unread),
+        ("Duplicates", LibraryFilter::Duplicates),
+    ] {
+        let vault = make_test_vault();
+        let (mut state, _task) = State::new(vault);
+        state.loading = false;
+        let mut ui = iced_test::simulator(state.view());
+        ui.click(label).unwrap();
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Message::FilterSelected(f) if *f == expected)),
+            "no filter message for {label}"
+        );
+    }
+}
+
+#[test]
+fn test_ui_view_mode_and_selection_toggle() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("List").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs
+        .iter()
+        .any(|m| matches!(m, Message::ViewModeChanged(ViewMode::List))));
+
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("Select").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs
+        .iter()
+        .any(|m| matches!(m, Message::ToggleSelectionMode)));
+}
+
+#[test]
+fn test_ui_batch_bar_emits_messages() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    state.documents = vec![sample_doc("a", false, 0, 0, None)];
+    state.selected = HashSet::from(["a".to_string()]);
+
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("Favorite").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs.iter().any(|m| matches!(m, Message::BatchFavorite)));
+
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("Clear").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs.iter().any(|m| matches!(m, Message::ClearSelection)));
+}
+
+#[test]
+fn test_ui_undo_bar_emits_undo() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    state.last_deletion = Some(DeletionBatch {
+        token: 1,
+        documents: vec![sample_doc("a", false, 0, 0, None)],
+        thumbnails: Vec::new(),
+    });
+
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("Undo").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs.iter().any(|m| matches!(m, Message::UndoDelete)));
+}
+
+#[test]
+fn test_ui_save_search_button() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    state.search_query = "rust".into();
+
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("Save search").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs.iter().any(|m| matches!(m, Message::SaveSearch)));
+}
+
+#[test]
+fn test_ui_card_click_opens_document() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    state.documents = vec![sample_doc("doc-1", false, 0, 0, None)];
+
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("doc-1").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs
+        .iter()
+        .any(|m| matches!(m, Message::OpenDocument(id) if id == "doc-1")));
+}
