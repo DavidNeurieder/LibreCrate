@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 vault-native = { path = "../core", features = ["system-fonts"] }
-iced = { version = "0.14", features = ["svg", "image", "tokio", "selector"] }
+iced = { version = "0.14", features = ["svg", "image", "tokio", "selector", "canvas"] }
 tokio = { version = "1", features = ["rt", "fs", "io-util"] }
 dirs = "5"
 serde = { version = "1", features = ["derive"] }

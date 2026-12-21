@@ -1,6 +1,6 @@
 use iced::widget::{
-    button, column, container, image, operation, row, scrollable, text, text_input, Column, Row,
-    Scrollable, Space,
+    button, canvas, column, container, image, operation, row, scrollable, text, text_input, Column,
+    Row, Scrollable, Space,
 };
 use iced::{Background, Border, Color, Element, Length, Task};
 use std::collections::HashMap;
@@ -91,7 +91,7 @@ pub enum Message {
     SearchSubmit,
     SearchNext,
     SearchPrev,
-    SearchDone(Result<Vec<usize>, String>),
+    SearchDone(Result<SearchData, String>),
     MeasureDone(Result<Vec<f32>, String>),
     ToggleOutline,
     ViewportSize(f32, f32),
@@ -101,8 +101,57 @@ pub enum Message {
     JumpToOutlinePage(usize),
     ToggleThumbnails,
     ThumbnailsRendered(Vec<(usize, Vec<u8>)>),
+    ToggleSearchResults,
+    JumpToSearchResult(usize),
     FocusSearch,
     ToggleFullscreen,
+}
+
+/// A match rectangle normalised to the page (0.0..=1.0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RelativeRect {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+/// Page-level search results with snippets and highlight rectangles.
+#[derive(Debug, Default, Clone)]
+pub struct SearchData {
+    pub pages: Vec<usize>,
+    pub snippets: HashMap<usize, String>,
+    pub highlights: HashMap<usize, Vec<RelativeRect>>,
+}
+
+struct HighlightProgram {
+    rects: Vec<RelativeRect>,
+}
+
+impl canvas::Program<Message> for HighlightProgram {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: iced::Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        for rect in &self.rects {
+            frame.fill_rectangle(
+                iced::Point::new(rect.x0 * bounds.width, rect.y0 * bounds.height),
+                iced::Size::new(
+                    (rect.x1 - rect.x0).max(0.0) * bounds.width,
+                    (rect.y1 - rect.y0).max(0.0) * bounds.height,
+                ),
+                iced::Color::from_rgba(1.0, 0.85, 0.0, 0.35),
+            );
+        }
+        vec![frame.into_geometry()]
+    }
 }
 
 pub struct State {
@@ -135,6 +184,9 @@ pub struct State {
     search_index: usize,
     searching: bool,
     search_status: Option<String>,
+    search_snippets: HashMap<usize, String>,
+    search_highlights: HashMap<usize, Vec<RelativeRect>>,
+    search_results_open: bool,
     outline: Vec<PdfOutlineEntry>,
     outline_open: bool,
     thumbnail_pages: HashMap<usize, image::Handle>,
@@ -215,6 +267,56 @@ fn render_page(handle: &PdfHandle, index: usize, width: i32) -> Result<RenderedP
         width: w.max(0) as u32,
         height: h.max(0) as u32,
     })
+}
+
+fn search_document(handle: &PdfHandle, page_count: usize, query: &str) -> SearchData {
+    let mut data = SearchData::default();
+    for i in 0..page_count {
+        let Ok(text) = handle.extract_text(i as i32) else {
+            continue;
+        };
+        let lower = text.to_lowercase();
+        let Some(pos) = lower.find(query) else {
+            continue;
+        };
+        data.pages.push(i);
+
+        let mut start = pos.saturating_sub(40);
+        while start > 0 && !text.is_char_boundary(start) {
+            start -= 1;
+        }
+        let mut end = (pos + query.len() + 60).min(text.len());
+        while end < text.len() && !text.is_char_boundary(end) {
+            end += 1;
+        }
+        data.snippets.insert(
+            i,
+            text[start..end]
+                .replace(['\n', '\r'], " ")
+                .trim()
+                .to_string(),
+        );
+
+        if let Ok(size) = handle.page_size(i as i32) {
+            if size.width > 0.0 && size.height > 0.0 {
+                if let Ok(rects) = handle.search_page(i as i32, query.to_string(), 200) {
+                    data.highlights.insert(
+                        i,
+                        rects
+                            .into_iter()
+                            .map(|r| RelativeRect {
+                                x0: (r.x0 / size.width).clamp(0.0, 1.0),
+                                y0: (r.y0 / size.height).clamp(0.0, 1.0),
+                                x1: (r.x1 / size.width).clamp(0.0, 1.0),
+                                y1: (r.y1 / size.height).clamp(0.0, 1.0),
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        }
+    }
+    data
 }
 
 fn render_thumbnail_batch(handle: &PdfHandle, count: usize) -> Vec<(usize, Vec<u8>)> {
@@ -340,6 +442,9 @@ impl State {
             search_index: 0,
             searching: false,
             search_status: None,
+            search_snippets: HashMap::new(),
+            search_highlights: HashMap::new(),
+            search_results_open: false,
             outline: Vec::new(),
             outline_open: false,
             thumbnail_pages: HashMap::new(),
@@ -572,10 +677,13 @@ impl State {
             Message::SearchSubmit => self.run_search(),
             Message::SearchNext => self.step_search(1),
             Message::SearchPrev => self.step_search(-1),
-            Message::SearchDone(Ok(pages)) => {
+            Message::SearchDone(Ok(data)) => {
                 self.searching = false;
-                self.search_results = pages;
+                self.search_results = data.pages;
+                self.search_snippets = data.snippets;
+                self.search_highlights = data.highlights;
                 self.search_index = 0;
+                self.search_results_open = !self.search_results.is_empty();
                 self.search_status = if self.search_results.is_empty() {
                     Some("No matches".to_string())
                 } else {
@@ -586,6 +694,17 @@ impl State {
                 } else {
                     Task::none()
                 }
+            }
+            Message::ToggleSearchResults => {
+                self.search_results_open = !self.search_results_open;
+                Task::none()
+            }
+            Message::JumpToSearchResult(index) => {
+                if let Some(&page) = self.search_results.get(index) {
+                    self.search_index = index;
+                    return self.jump_to(page, 0.0);
+                }
+                Task::none()
             }
             Message::SearchDone(Err(e)) => {
                 self.searching = false;
@@ -1013,19 +1132,9 @@ impl State {
         let q = query.clone();
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || -> Result<Vec<usize>, String> {
-                    let mut matches = Vec::new();
-                    for i in 0..page_count {
-                        if let Ok(text) = handle.extract_text(i as i32) {
-                            if text.to_lowercase().contains(&q) {
-                                matches.push(i);
-                            }
-                        }
-                    }
-                    Ok(matches)
-                })
-                .await
-                .map_err(|e| e.to_string())?
+                tokio::task::spawn_blocking(move || search_document(&handle, page_count, &q))
+                    .await
+                    .map_err(|e| e.to_string())
             },
             |res| crate::app::Message::Viewer(Message::SearchDone(res)),
         )
@@ -1173,6 +1282,9 @@ impl State {
         if self.thumbnails_open {
             content_row = content_row.push(self.thumbnail_panel());
         }
+        if self.search_results_open && !self.search_results.is_empty() {
+            content_row = content_row.push(self.search_panel());
+        }
         content_row = content_row.push(
             container(scroll)
                 .width(Length::Fill)
@@ -1191,6 +1303,42 @@ impl State {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+    }
+
+    fn search_panel(&self) -> Element<'_, Message> {
+        let mut list = Column::new().spacing(4).padding(10);
+        list = list.push(
+            row![
+                text("Results").size(12),
+                text("").width(Length::Fill),
+                common::subtle_button("×").on_press(Message::ToggleSearchResults),
+            ]
+            .align_y(iced::Alignment::Center),
+        );
+        for (index, page) in self.search_results.iter().enumerate() {
+            let active = index == self.search_index;
+            let snippet = self.search_snippets.get(page).cloned().unwrap_or_default();
+            list = list.push(
+                button(
+                    column![
+                        text(format!("Page {}", page + 1)).size(12),
+                        text(snippet).size(10),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                )
+                .width(Length::Fill)
+                .padding(iced::Padding::new(4.0).horizontal(6.0))
+                .style(common::nav_item_style(active))
+                .on_press(Message::JumpToSearchResult(index)),
+            );
+        }
+
+        container(scrollable(list))
+            .width(Length::Fixed(220.0))
+            .height(Length::Fill)
+            .style(common::sidebar_style())
+            .into()
     }
 
     fn thumbnail_panel(&self) -> Element<'_, Message> {
@@ -1295,9 +1443,25 @@ impl State {
                 );
                 continue;
             };
-            let img = image::Image::new(handle.clone()).width(page_width);
+            let h = self.heights.get(i).copied().flatten().unwrap_or(avg_h);
+            let mut page_layer: Element<'_, Message> =
+                image::Image::new(handle.clone()).width(page_width).into();
+            if let Some(rects) = self.search_highlights.get(&i) {
+                if !rects.is_empty() {
+                    page_layer = iced::widget::stack([
+                        page_layer,
+                        canvas::Canvas::new(HighlightProgram {
+                            rects: rects.clone(),
+                        })
+                        .width(page_width)
+                        .height(Length::Fixed(h))
+                        .into(),
+                    ])
+                    .into();
+                }
+            }
             col = col.push(if current == Some(i) {
-                container(img).style(|_| container::Style {
+                container(page_layer).style(|_| container::Style {
                     border: iced::Border {
                         color: iced::Color::from_rgb(0.3, 0.6, 1.0),
                         width: 2.0,
@@ -1306,7 +1470,7 @@ impl State {
                     ..Default::default()
                 })
             } else {
-                container(img)
+                container(page_layer)
             });
         }
 

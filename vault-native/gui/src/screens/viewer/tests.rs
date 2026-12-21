@@ -368,17 +368,24 @@ fn test_search_finds_real_text_and_wraps() {
     assert!(t1.contains("page 2"), "page 2 text was: {t1:?}");
     assert!(t2.contains("page 3"), "page 3 text was: {t2:?}");
 
-    let _ = state.update(Message::SearchDone(Ok(vec![0, 2])));
+    let _ = state.update(Message::SearchDone(Ok(SearchData {
+        pages: vec![0, 2],
+        ..Default::default()
+    })));
     assert_eq!(state.search_results, vec![0, 2]);
     assert_eq!(state.search_index, 0);
     assert!(state.search_status.is_none());
+    assert!(state.search_results_open);
+
+    let _ = state.update(Message::JumpToSearchResult(1));
+    assert_eq!(state.search_index, 1);
 
     let _ = state.update(Message::SearchNext);
-    assert_eq!(state.search_index, 1);
-    let _ = state.update(Message::SearchNext);
     assert_eq!(state.search_index, 0);
-    let _ = state.update(Message::SearchPrev);
+    let _ = state.update(Message::SearchNext);
     assert_eq!(state.search_index, 1);
+    let _ = state.update(Message::SearchPrev);
+    assert_eq!(state.search_index, 0);
 }
 
 #[test]
@@ -386,8 +393,9 @@ fn test_search_no_matches() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "search_3page.pdf");
     let mut state = loaded_state(&vault, doc);
-    let _ = state.update(Message::SearchDone(Ok(vec![])));
+    let _ = state.update(Message::SearchDone(Ok(SearchData::default())));
     assert!(state.search_results.is_empty());
+    assert!(!state.search_results_open);
     assert_eq!(state.search_status, Some("No matches".to_string()));
 }
 
@@ -976,4 +984,28 @@ fn test_thumbnail_batch_renders_and_inserts() {
     let _ = state.update(Message::ThumbnailsRendered(rendered));
     assert_eq!(state.thumbnail_pages.len(), 3);
     assert!(!state.thumbnails_loading);
+}
+
+#[test]
+fn test_search_document_collects_snippets_and_highlights() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let state = loaded_state(&vault, doc);
+    let handle = state.handle.clone().unwrap();
+
+    let data = search_document(&handle, state.page_count, "content");
+    assert!(!data.pages.is_empty());
+    let page = data.pages[0];
+    assert!(data
+        .snippets
+        .get(&page)
+        .unwrap()
+        .to_lowercase()
+        .contains("content"));
+    let rects = data.highlights.get(&page).unwrap();
+    assert!(!rects.is_empty());
+    for rect in rects {
+        assert!(rect.x0 <= rect.x1 && rect.y0 <= rect.y1);
+        assert!((0.0..=1.0).contains(&rect.x0) && (0.0..=1.0).contains(&rect.y1));
+    }
 }
