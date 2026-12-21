@@ -75,6 +75,38 @@ jobs:
         run: cargo build --manifest-path vault-native/Cargo.toml -p librecrate -p librecrate-gui --release
 
   # -------------------------------------------------------------------------
+  # Coverage baseline for the Rust workspace. Uploaded as an LCOV artifact;
+  # deliberately no hard threshold yet so unrelated churn cannot fail CI.
+  # -------------------------------------------------------------------------
+  coverage:
+    name: Rust coverage (llvm-cov)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vault-native
+      - name: Install GUI system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Generate LCOV report
+        run: |
+          cargo llvm-cov --manifest-path vault-native/Cargo.toml --workspace --tests \
+            --lcov --output-path lcov.info
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage-lcov
+          path: lcov.info
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
   # Supply-chain audit of the Rust crate graph (cargo-audit against the
   # pinned Cargo.lock).
   # -------------------------------------------------------------------------
