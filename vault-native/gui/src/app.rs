@@ -59,14 +59,24 @@ pub struct App {
     pub config: Config,
     pub theme: ThemePreference,
     pub fullscreen: bool,
+    /// File passed on the command line, opened once the vault is unlocked.
+    pub pending_open: Option<PathBuf>,
 }
 
 const VIEWER_CACHE_MAX: usize = 2;
 const VIEWER_SCROLL_STEP: f32 = 50.0;
 
+/// First non-flag command-line argument that points at an existing path.
+fn pending_open_from_args(args: impl Iterator<Item = String>) -> Option<PathBuf> {
+    args.filter(|arg| !arg.starts_with('-'))
+        .map(PathBuf::from)
+        .find(|path| path.exists())
+}
+
 pub fn boot() -> (App, Task<Message>) {
     let config = Config::load();
     let theme = ThemePreference::from_config(&config.theme);
+    let pending_open = pending_open_from_args(std::env::args().skip(1));
 
     let dnd = dnd::Dnd::new();
     let dnd_pending = dnd.pending();
@@ -104,6 +114,7 @@ pub fn boot() -> (App, Task<Message>) {
                 config,
                 theme,
                 fullscreen: false,
+                pending_open,
             },
             xid_task.map(Message::WindowReady),
         )
@@ -118,6 +129,7 @@ pub fn boot() -> (App, Task<Message>) {
                 config,
                 theme,
                 fullscreen: false,
+                pending_open,
             },
             xid_task.map(Message::WindowReady),
         )
@@ -246,7 +258,10 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
         Navigation::Library(vault) => {
             let (state, task) = screens::library::State::new(Arc::clone(&vault));
             app.screen = Screen::Library(state);
-            task
+            match app.pending_open.take() {
+                Some(path) => Task::batch([task, update(app, Message::FileDropped(path))]),
+                None => task,
+            }
         }
         Navigation::Settings(vault) => {
             let state = screens::settings::State::new(vault, app.theme);
@@ -496,6 +511,7 @@ mod tests {
             config: Config::default(),
             theme: ThemePreference::System,
             fullscreen: false,
+            pending_open: None,
         };
         let task = update(&mut app, Message::Navigate(Navigation::FirstRun));
         assert!(matches!(&app.screen, Screen::FirstRun(_)));
@@ -642,6 +658,20 @@ mod tests {
             modifiers: iced::keyboard::Modifiers::NONE,
         });
         assert!(viewer_keyboard_handler(release, iced::event::Status::Ignored, wid()).is_none());
+    }
+
+    #[test]
+    fn pending_open_uses_first_existing_path_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("book.pdf");
+        std::fs::write(&file, b"pdf").unwrap();
+        let args = vec![
+            "--verbose".to_string(),
+            "/definitely/not/here.pdf".to_string(),
+            file.to_string_lossy().to_string(),
+        ];
+        assert_eq!(pending_open_from_args(args.into_iter()), Some(file.clone()));
+        assert_eq!(pending_open_from_args(std::iter::empty()), None);
     }
 
     #[test]

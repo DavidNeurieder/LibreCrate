@@ -23,8 +23,8 @@
     </ul>
   </description>
   <launchable type="desktop-id">librecrate-gui.desktop</launchable>
-  <url type="homepage">https://github.com/neurieder/LibreCrate</url>
-  <url type="bugtracker">https://github.com/neurieder/LibreCrate/issues</url>
+  <url type="homepage">https://github.com/DavidNeurieder/LibreCrate</url>
+  <url type="bugtracker">https://github.com/DavidNeurieder/LibreCrate/issues</url>
   <developer id="com.librecrate">
     <name>LibreCrate Contributors</name>
   </developer>
@@ -34,11 +34,25 @@
   </provides>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/neurieder/LibreCrate/main/docs/screenshot-library.png</image>
+      <image>https://raw.githubusercontent.com/DavidNeurieder/LibreCrate/main/docs/screenshots/1.png</image>
       <caption>Document library with search and filtering</caption>
     </screenshot>
   </screenshots>
+  <categories>
+    <category>Office</category>
+    <category>Utility</category>
+  </categories>
   <releases>
+  <release version="0.7.0" date="2026-12-19">
+    <description>
+      <p>Notes and editor overhaul: reliable autosave with save status and retry, dirty-back confirmation, encrypted draft recovery, inline find/replace, wiki links, tasks, daily notes, templates, revisions and a knowledge graph. Adds library cleanup, in-document search buttons, reproducible Android builds and dependency security updates.</p>
+    </description>
+  </release>
+  <release version="0.6.2" date="2026-12-01">
+    <description>
+      <p>Reproducible Android builds and dependency security updates.</p>
+    </description>
+  </release>
   <release version="0.6.1" date="2026-11-02">
     <description>
       <p>Build fix: Android builds now use the NDK provided by the build environment, so F-Droid builds succeed with its preinstalled NDK.</p>
