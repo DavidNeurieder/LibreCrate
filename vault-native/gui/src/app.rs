@@ -48,6 +48,7 @@ pub enum Message {
     FileDropped(PathBuf),
     WindowReady(Option<u32>),
     ThemeChanged(ThemePreference),
+    ToggleFullscreen,
 }
 
 pub struct App {
@@ -57,6 +58,7 @@ pub struct App {
     pub viewer_cache: VecDeque<screens::viewer::CachedViewer>,
     pub config: Config,
     pub theme: ThemePreference,
+    pub fullscreen: bool,
 }
 
 const VIEWER_CACHE_MAX: usize = 2;
@@ -101,6 +103,7 @@ pub fn boot() -> (App, Task<Message>) {
                 viewer_cache: VecDeque::new(),
                 config,
                 theme,
+                fullscreen: false,
             },
             xid_task.map(Message::WindowReady),
         )
@@ -114,6 +117,7 @@ pub fn boot() -> (App, Task<Message>) {
                 viewer_cache: VecDeque::new(),
                 config,
                 theme,
+                fullscreen: false,
             },
             xid_task.map(Message::WindowReady),
         )
@@ -172,6 +176,15 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::Navigate(nav) => handle_navigation(app, nav),
+        Message::ToggleFullscreen => {
+            app.fullscreen = !app.fullscreen;
+            let mode = if app.fullscreen {
+                iced::window::Mode::Fullscreen
+            } else {
+                iced::window::Mode::Windowed
+            };
+            iced::window::latest().and_then(move |id| iced::window::set_mode(id, mode))
+        }
         Message::ThemeChanged(preference) => {
             app.theme = preference;
             app.config.theme = preference.as_str().to_string();
@@ -395,6 +408,10 @@ fn viewer_keyboard_handler(
             screens::viewer::Message::ZoomIn
         } else if is_minus {
             screens::viewer::Message::ZoomOut
+        } else if matches!(key_char, Some("f") | Some("F"))
+            || matches!(mod_char, Some("f") | Some("F"))
+        {
+            screens::viewer::Message::FocusSearch
         } else {
             return None;
         }
@@ -411,6 +428,10 @@ fn viewer_keyboard_handler(
             }
             iced::keyboard::Key::Named(key::Named::PageUp) => {
                 screens::viewer::Message::ScrollPage(-1)
+            }
+            iced::keyboard::Key::Named(key::Named::Escape) => screens::viewer::Message::Back,
+            iced::keyboard::Key::Named(key::Named::F11) => {
+                screens::viewer::Message::ToggleFullscreen
             }
             _ => return None,
         }
@@ -474,6 +495,7 @@ mod tests {
             viewer_cache: VecDeque::new(),
             config: Config::default(),
             theme: ThemePreference::System,
+            fullscreen: false,
         };
         let task = update(&mut app, Message::Navigate(Navigation::FirstRun));
         assert!(matches!(&app.screen, Screen::FirstRun(_)));
@@ -612,13 +634,6 @@ mod tests {
         );
         assert!(viewer_keyboard_handler(ctrl_0, iced::event::Status::Ignored, wid()).is_none());
 
-        assert!(viewer_keyboard_handler(
-            named(key::Named::Escape),
-            iced::event::Status::Ignored,
-            wid()
-        )
-        .is_none());
-
         let release = iced::Event::Keyboard(iced::keyboard::Event::KeyReleased {
             key: iced::keyboard::Key::Named(key::Named::ArrowDown),
             modified_key: iced::keyboard::Key::Named(key::Named::ArrowDown),
@@ -627,5 +642,32 @@ mod tests {
             modifiers: iced::keyboard::Modifiers::NONE,
         });
         assert!(viewer_keyboard_handler(release, iced::event::Status::Ignored, wid()).is_none());
+    }
+
+    #[test]
+    fn viewer_shortcuts_map_to_messages() {
+        use iced::keyboard::{key, Modifiers};
+
+        assert!(matches!(
+            viewer_keyboard_handler(
+                named(key::Named::Escape),
+                iced::event::Status::Ignored,
+                wid()
+            ),
+            Some(Message::Viewer(screens::viewer::Message::Back))
+        ));
+        assert!(matches!(
+            viewer_keyboard_handler(named(key::Named::F11), iced::event::Status::Ignored, wid()),
+            Some(Message::Viewer(screens::viewer::Message::ToggleFullscreen))
+        ));
+        let ctrl_f = key_event(
+            key::Key::Character("f".into()),
+            key::Code::KeyF,
+            Modifiers::CTRL,
+        );
+        assert!(matches!(
+            viewer_keyboard_handler(ctrl_f, iced::event::Status::Ignored, wid()),
+            Some(Message::Viewer(screens::viewer::Message::FocusSearch))
+        ));
     }
 }

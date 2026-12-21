@@ -26,6 +26,7 @@ const HOLE_WINDOW: usize = 5;
 const MEASURE_WIDTH: i32 = 8;
 const MEASURE_LIMIT: usize = 600;
 const SCROLL_ID: &str = "viewer-scroll";
+const SEARCH_INPUT_ID: &str = "viewer-search";
 
 #[derive(Debug, Clone)]
 pub struct RenderedPage {
@@ -89,6 +90,8 @@ pub enum Message {
     SearchPrev,
     SearchDone(Result<Vec<usize>, String>),
     MeasureDone(Result<Vec<f32>, String>),
+    FocusSearch,
+    ToggleFullscreen,
 }
 
 pub struct State {
@@ -412,6 +415,10 @@ impl State {
 
     pub fn update(&mut self, message: Message) -> Task<crate::app::Message> {
         match message {
+            Message::FocusSearch => {
+                iced::widget::operation::focus(iced::widget::Id::new(SEARCH_INPUT_ID))
+            }
+            Message::ToggleFullscreen => Task::done(crate::app::Message::ToggleFullscreen),
             Message::Back => {
                 let vault = self.vault.clone();
                 Task::done(crate::app::Message::Navigate(Navigation::ViewerExit(vault)))
@@ -963,6 +970,7 @@ impl State {
             .push(Space::new().width(Length::Fill))
             .push(
                 text_input("Search in this document…", &self.search_query)
+                    .id(iced::widget::Id::new(SEARCH_INPUT_ID))
                     .on_input(Message::SearchChanged)
                     .on_submit(Message::SearchSubmit)
                     .width(Length::Fixed(220.0)),
@@ -976,6 +984,7 @@ impl State {
                 common::subtle_button("↓")
                     .on_press_maybe(has_results.then_some(Message::SearchNext)),
             )
+            .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
             .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
             .spacing(8)
             .align_y(iced::Alignment::Center)
