@@ -49,6 +49,7 @@ pub enum Message {
     WindowReady(Option<u32>),
     ThemeChanged(ThemePreference),
     ToggleFullscreen,
+    ReaderZoomChanged(f32),
 }
 
 pub struct App {
@@ -197,6 +198,13 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             };
             iced::window::latest().and_then(move |id| iced::window::set_mode(id, mode))
         }
+        Message::ReaderZoomChanged(zoom) => {
+            app.config.viewer_zoom = zoom;
+            if let Err(error) = app.config.save() {
+                tracing::warn!("Could not persist reader zoom: {error}");
+            }
+            Task::none()
+        }
         Message::ThemeChanged(preference) => {
             app.theme = preference;
             app.config.theme = preference.as_str().to_string();
@@ -248,6 +256,17 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
     }
 }
 
+fn viewer_window_size_task() -> Task<Message> {
+    iced::window::latest()
+        .and_then(iced::window::size)
+        .map(|size| {
+            Message::Viewer(screens::viewer::Message::ViewportSize(
+                size.width,
+                size.height,
+            ))
+        })
+}
+
 fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
     match nav {
         Navigation::FirstRun => {
@@ -291,9 +310,10 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
                 app.screen = Screen::Viewer(state);
                 task
             } else {
-                let (state, task) = screens::viewer::State::new(doc, vault);
+                let (mut state, task) = screens::viewer::State::new(doc, vault);
+                state.set_initial_zoom(app.config.viewer_zoom);
                 app.screen = Screen::Viewer(state);
-                task
+                Task::batch([task, viewer_window_size_task()])
             }
         }
         Navigation::OpenViewerAt(doc, vault, page) => {
@@ -304,9 +324,10 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
                 app.screen = Screen::Viewer(state);
                 task
             } else {
-                let (state, task) = screens::viewer::State::new_at(doc, vault, page);
+                let (mut state, task) = screens::viewer::State::new_at(doc, vault, page);
+                state.set_initial_zoom(app.config.viewer_zoom);
                 app.screen = Screen::Viewer(state);
-                task
+                Task::batch([task, viewer_window_size_task()])
             }
         }
         Navigation::ViewerExit(vault) => {
@@ -344,6 +365,12 @@ pub fn subscription(state: &App) -> Subscription<Message> {
 
     if matches!(&state.screen, Screen::Viewer(_)) {
         subs.push(iced::event::listen_with(viewer_keyboard_handler));
+        subs.push(iced::window::resize_events().map(|(_id, size)| {
+            Message::Viewer(screens::viewer::Message::ViewportSize(
+                size.width,
+                size.height,
+            ))
+        }));
     }
 
     #[cfg(target_os = "linux")]

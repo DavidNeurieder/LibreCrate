@@ -10,6 +10,13 @@ pub struct Config {
     pub window_height: u32,
     pub sort_by: String,
     pub sort_desc: bool,
+    /// Last viewer zoom factor, restored when opening a document.
+    #[serde(default = "default_viewer_zoom")]
+    pub viewer_zoom: f32,
+}
+
+fn default_viewer_zoom() -> f32 {
+    1.0
 }
 
 impl Default for Config {
@@ -21,6 +28,7 @@ impl Default for Config {
             window_height: 800,
             sort_by: "imported_at".to_string(),
             sort_desc: true,
+            viewer_zoom: default_viewer_zoom(),
         }
     }
 }
@@ -57,5 +65,27 @@ impl Config {
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("librecrate")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_config_without_viewer_zoom_still_parses() {
+        let config: Config = toml::from_str(
+            r#"
+vault_dir = "/tmp/vault"
+theme = "dark"
+window_width = 1200
+window_height = 800
+sort_by = "imported_at"
+sort_desc = true
+"#,
+        )
+        .expect("legacy config should parse");
+        assert_eq!(config.viewer_zoom, 1.0);
+        assert_eq!(config.theme, "dark");
     }
 }

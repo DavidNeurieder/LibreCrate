@@ -91,6 +91,9 @@ pub enum Message {
     SearchDone(Result<Vec<usize>, String>),
     MeasureDone(Result<Vec<f32>, String>),
     ToggleOutline,
+    ViewportSize(f32, f32),
+    FitWidth,
+    FitPage,
     OutlineLoaded(Result<Vec<PdfOutlineEntry>, String>),
     JumpToOutlinePage(usize),
     FocusSearch,
@@ -129,6 +132,8 @@ pub struct State {
     search_status: Option<String>,
     outline: Vec<PdfOutlineEntry>,
     outline_open: bool,
+    window_width: f32,
+    window_height: f32,
 }
 
 fn target_width(zoom: f32) -> i32 {
@@ -319,6 +324,8 @@ impl State {
             search_status: None,
             outline: Vec::new(),
             outline_open: false,
+            window_width: 0.0,
+            window_height: 0.0,
         }
     }
 
@@ -587,6 +594,33 @@ impl State {
                     Task::none()
                 }
             }
+            Message::ViewportSize(width, height) => {
+                self.window_width = width;
+                self.window_height = height;
+                Task::none()
+            }
+            Message::FitWidth => {
+                if self.window_width > 0.0 {
+                    self.set_zoom_value((self.window_width - 48.0) / BASE_WIDTH)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::FitPage => {
+                if self.window_width > 0.0 && self.window_height > 0.0 {
+                    let width_zoom = (self.window_width - 48.0) / BASE_WIDTH;
+                    let page_height = self
+                        .heights
+                        .first()
+                        .copied()
+                        .flatten()
+                        .unwrap_or(self.window_height);
+                    let height_zoom = (self.window_height - 150.0) / page_height.max(1.0);
+                    self.set_zoom_value(width_zoom.min(height_zoom))
+                } else {
+                    Task::none()
+                }
+            }
             Message::ToggleOutline => {
                 self.outline_open = !self.outline_open;
                 if self.outline_open && self.outline.is_empty() {
@@ -846,7 +880,11 @@ impl State {
 
     fn set_zoom(&mut self, index: usize) -> Task<crate::app::Message> {
         let idx = index.min(ZOOM_STEPS.len() - 1);
-        let new_zoom = ZOOM_STEPS[idx];
+        self.set_zoom_value(ZOOM_STEPS[idx])
+    }
+
+    fn set_zoom_value(&mut self, new_zoom: f32) -> Task<crate::app::Message> {
+        let new_zoom = new_zoom.clamp(0.25, 3.0);
         if (new_zoom - self.zoom).abs() < f32::EPSILON {
             return Task::none();
         }
@@ -882,7 +920,17 @@ impl State {
         if let Some(t) = self.next_render_task() {
             tasks.push(t);
         }
+        tasks.push(Task::done(crate::app::Message::ReaderZoomChanged(
+            self.zoom,
+        )));
         Task::batch(tasks)
+    }
+
+    /// Apply the remembered zoom before the document has rendered.
+    pub fn set_initial_zoom(&mut self, zoom: f32) {
+        if self.handle.is_none() && zoom.is_finite() && zoom > 0.0 {
+            self.zoom = zoom.clamp(0.25, 3.0);
+        }
     }
 
     fn zoom_index(&self) -> usize {
@@ -1004,6 +1052,8 @@ impl State {
             .push(zoom_pill)
             .push(common::subtle_button("+").on_press(Message::ZoomIn))
             .push(common::subtle_button("Reset").on_press(Message::ResetZoom))
+            .push(common::subtle_button("Fit width").on_press(Message::FitWidth))
+            .push(common::subtle_button("Fit page").on_press(Message::FitPage))
             .push(
                 text(format!("Page {top_page}/{count}", count = self.page_count))
                     .size(12)

@@ -923,3 +923,38 @@ fn test_outline_toggle_and_load() {
     let _ = state.update(Message::ToggleOutline);
     assert!(!state.outline_open);
 }
+
+#[test]
+fn test_initial_zoom_applies_before_load_only() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+
+    let (mut fresh, _task) = State::new(doc.clone(), vault.clone());
+    fresh.set_initial_zoom(1.5);
+    assert!((fresh.zoom - 1.5).abs() < f32::EPSILON);
+
+    let mut loaded = loaded_state(&vault, doc);
+    let before = loaded.zoom;
+    loaded.set_initial_zoom(2.0);
+    assert_eq!(loaded.zoom, before);
+}
+
+#[test]
+fn test_fit_width_and_fit_page_set_zoom() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+
+    let _ = state.update(Message::ViewportSize(1200.0, 800.0));
+    let _ = state.update(Message::FitWidth);
+    let expected_width = (1200.0 - 48.0) / 880.0;
+    assert!(
+        (state.zoom - expected_width).abs() < 0.01,
+        "zoom {}",
+        state.zoom
+    );
+
+    let _ = state.update(Message::FitPage);
+    assert!(state.zoom <= expected_width + 0.01);
+    assert!(state.zoom > 0.0);
+}
