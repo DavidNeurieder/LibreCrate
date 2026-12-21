@@ -2,6 +2,7 @@ mod app;
 mod config;
 mod dnd;
 mod screens;
+mod theme;
 mod vault;
 mod widgets;
 

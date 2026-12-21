@@ -1,0 +1,423 @@
+use super::*;
+use crate::vault::tests::make_test_vault;
+#[test]
+fn test_search_changed() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    let _ = state.update(Message::SearchChanged("hello".into()));
+    assert_eq!(state.search_query, "hello");
+}
+
+#[test]
+fn test_open_navigation_routes_viewer_documents() {
+    let vault = make_test_vault();
+    for (mime, expect_viewer) in [
+        ("application/pdf", true),
+        ("application/epub+zip", true),
+        ("application/x-mobipocket-ebook", true),
+        ("application/x-fictionbook+xml", true),
+        ("application/x-cbr", true),
+        ("application/vnd.comicbook+zip", true),
+        ("image/png", false),
+        ("text/plain", false),
+        ("application/vnd.apple.pkpass", false),
+    ] {
+        let doc = DocumentRow {
+            mime_type: mime.to_string(),
+            ..DocumentRow::default()
+        };
+        let nav = open_navigation(&doc, vault.clone());
+        let is_viewer = matches!(nav, Navigation::OpenViewer(..));
+        assert_eq!(is_viewer, expect_viewer, "mime: {mime}");
+    }
+}
+
+#[test]
+fn test_documents_loaded_success() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = true;
+    let _ = state.update(Message::DocumentsLoaded(Ok(Vec::new())));
+    assert!(!state.loading);
+    assert!(state.documents.is_empty());
+}
+
+#[test]
+fn test_documents_loaded_error() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = true;
+    let _ = state.update(Message::DocumentsLoaded(Err("fail".into())));
+    assert!(!state.loading);
+    assert_eq!(state.error, Some("fail".into()));
+}
+
+fn sample_doc(
+    id: &str,
+    favorite: bool,
+    opened: i64,
+    page: i32,
+    collection: Option<&str>,
+) -> DocumentRow {
+    DocumentRow {
+        id: id.into(),
+        title: id.into(),
+        is_favorite: favorite,
+        last_opened_at: opened,
+        current_page: page,
+        page_count: 10,
+        collection_id: collection.map(str::to_string),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn test_filter_selection_narrows_documents() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.documents = vec![
+        sample_doc("plain", false, 0, 0, None),
+        sample_doc("favorite", true, 10, 0, Some("col-1")),
+        sample_doc("opened", false, 20, 3, None),
+    ];
+
+    assert_eq!(state.filtered_documents().len(), 3);
+
+    let _ = state.update(Message::FilterSelected(LibraryFilter::Favorites));
+    let favorites = state.filtered_documents();
+    assert_eq!(favorites.len(), 1);
+    assert_eq!(favorites[0].id, "favorite");
+
+    let _ = state.update(Message::FilterSelected(LibraryFilter::Recent));
+    assert_eq!(state.filtered_documents().len(), 2);
+
+    let _ = state.update(Message::FilterSelected(LibraryFilter::ContinueReading));
+    let continuing = state.filtered_documents();
+    assert_eq!(continuing.len(), 1);
+    assert_eq!(continuing[0].id, "opened");
+
+    let _ = state.update(Message::FilterSelected(LibraryFilter::Collection {
+        id: "col-1".into(),
+        name: "Work".into(),
+    }));
+    let collection = state.filtered_documents();
+    assert_eq!(collection.len(), 1);
+    assert_eq!(collection[0].id, "favorite");
+}
+
+#[test]
+fn test_filter_selection_tag_clears_cached_ids() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.tag_document_ids = Some(HashSet::from(["old".to_string()]));
+    let _ = state.update(Message::FilterSelected(LibraryFilter::Tag {
+        id: "tag-1".into(),
+        name: "Important".into(),
+    }));
+    assert_eq!(
+        state.filter,
+        LibraryFilter::Tag {
+            id: "tag-1".into(),
+            name: "Important".into()
+        }
+    );
+    assert!(state.tag_document_ids.is_none());
+}
+
+#[test]
+fn test_tag_documents_loaded_sets_ids() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    let _ = state.update(Message::TagDocumentsLoaded(Ok(vec![sample_doc(
+        "tagged", false, 0, 0, None,
+    )])));
+    assert!(state.tag_document_ids.as_ref().unwrap().contains("tagged"));
+}
+
+#[test]
+fn test_collections_and_tags_loaded() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    let _ = state.update(Message::CollectionsLoaded(Ok(vec![CollectionRow {
+        id: "c1".into(),
+        name: "Work".into(),
+        icon: String::new(),
+        sort_order: 0,
+        parent_id: None,
+    }])));
+    let _ = state.update(Message::TagsLoaded(Ok(vec![TagRow {
+        id: "t1".into(),
+        name: "Important".into(),
+        color: 0,
+    }])));
+    assert_eq!(state.collections.len(), 1);
+    assert_eq!(state.tags.len(), 1);
+}
+
+#[test]
+fn test_clear_search_resets_results() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.search_query = "rust".into();
+    state.search_results = Some(Vec::new());
+    let _ = state.update(Message::ClearSearch);
+    assert!(state.search_query.is_empty());
+    assert!(state.search_results.is_none());
+}
+
+#[test]
+fn test_navigation_messages_no_panic() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    let _ = state.update(Message::NavigateToSettings);
+    let _ = state.update(Message::NavigateToExport);
+}
+
+#[test]
+fn test_view_loading() {
+    let vault = make_test_vault();
+    let (state, _task) = State::new(vault);
+    let _view = state.view();
+}
+
+#[test]
+fn test_view_empty_documents() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let _view = state.view();
+}
+
+#[test]
+fn test_view_with_error() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    state.error = Some("Database error".into());
+    let _view = state.view();
+}
+
+#[test]
+fn test_view_with_search_query() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    state.search_query = "test query".into();
+    let _view = state.view();
+}
+
+#[test]
+fn test_ui_library_loading_shows_text() {
+    let vault = make_test_vault();
+    let (state, _task) = State::new(vault);
+    let mut ui = iced_test::simulator(state.view());
+    assert!(ui.find("Loading documents...").is_ok());
+}
+
+#[test]
+fn test_ui_library_empty_shows_hint() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let mut ui = iced_test::simulator(state.view());
+    assert!(ui.find("No documents").is_ok());
+}
+
+#[test]
+fn test_ui_library_error_shown() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    state.error = Some("Database error".into());
+    let mut ui = iced_test::simulator(state.view());
+    assert!(ui.find("Database error").is_ok());
+}
+
+#[test]
+fn test_ui_library_settings_button() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("Settings").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(!msgs.is_empty());
+    assert!(msgs
+        .iter()
+        .any(|m| matches!(m, Message::NavigateToSettings)));
+}
+
+#[test]
+fn test_imported_ok_triggers_reload() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let _ = state.update(Message::Imported(Ok(1)));
+    assert!(state.loading);
+}
+
+#[test]
+fn test_imported_ok_zero_does_nothing() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let _ = state.update(Message::Imported(Ok(0)));
+    assert!(!state.loading);
+    assert!(state.error.is_none());
+}
+
+#[test]
+fn test_imported_error_sets_error() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let _ = state.update(Message::Imported(Err("import failed".into())));
+    assert_eq!(state.error, Some("import failed".into()));
+    assert!(!state.loading);
+}
+
+#[test]
+fn test_drop_result_ok_triggers_reload() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let _ = state.update(Message::DropResult(Ok(3)));
+    assert!(state.loading);
+}
+
+#[test]
+fn test_drop_result_error_sets_state() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let _ = state.update(Message::DropResult(Err("drop failed".into())));
+    assert_eq!(state.error, Some("drop failed".into()));
+    assert!(!state.loading);
+}
+
+#[test]
+fn test_ui_library_import_button_present() {
+    let vault = make_test_vault();
+    let (state, _task) = State::new(vault);
+    let mut ui = iced_test::simulator(state.view());
+    assert!(ui.find("+ Import").is_ok());
+}
+
+#[test]
+fn test_ui_library_header_subtitle() {
+    let vault = make_test_vault();
+    let (state, _task) = State::new(vault);
+    let mut ui = iced_test::simulator(state.view());
+    assert!(ui.find("LibreCrate").is_ok());
+    assert!(ui.find("All documents · 0 documents").is_ok());
+}
+
+#[test]
+fn test_ui_library_export_button() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    let mut ui = iced_test::simulator(state.view());
+    ui.click("Export backup").unwrap();
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs.iter().any(|m| matches!(m, Message::NavigateToExport)));
+}
+
+#[test]
+fn test_ui_search_placeholder() {
+    let vault = make_test_vault();
+    let (state, _task) = State::new(vault);
+    let mut ui = iced_test::simulator(state.view());
+    assert!(ui.find("Search documents...").is_ok());
+}
+
+#[test]
+fn test_ui_search_with_imported_documents() {
+    let (vault, _dir) = crate::vault::tests::make_test_vault_with_dir();
+    let file_path = _dir.path().join("hello.txt");
+    std::fs::write(&file_path, b"Hello, world!").unwrap();
+    vault.import_file(&file_path).unwrap();
+
+    let docs = vault.list_documents().unwrap();
+
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+    state.documents = docs;
+
+    let mut ui = iced_test::simulator(state.view());
+    assert!(ui.find("hello.txt").is_ok());
+}
+
+#[test]
+fn test_search_finds_documents_by_title_and_content() {
+    let (vault, _dir) = crate::vault::tests::make_test_vault_with_dir();
+
+    vault
+        .db
+        .add_document_full(
+            DocumentRow {
+                id: "doc_search_1".into(),
+                title: "Rust Programming".into(),
+                file_name: "rust.txt".into(),
+                mime_type: "text/plain".into(),
+                file_path: "files/doc_search_1".into(),
+                file_size: 50,
+                ..Default::default()
+            },
+            Some("Learn Rust ownership and borrowing".into()),
+        )
+        .unwrap();
+
+    vault
+        .db
+        .add_document_full(
+            DocumentRow {
+                id: "doc_search_2".into(),
+                title: "Italian Cooking".into(),
+                file_name: "cooking.txt".into(),
+                mime_type: "text/plain".into(),
+                file_path: "files/doc_search_2".into(),
+                file_size: 100,
+                ..Default::default()
+            },
+            Some("Pasta recipes and pizza dough".into()),
+        )
+        .unwrap();
+
+    let (mut state, _task) = State::new(vault);
+    state.loading = false;
+
+    // Search by title
+    state.search_query = "Rust".into();
+    let results = state.vault.search_library_hits("Rust").unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].document_id, "doc_search_1");
+
+    let _ = state.update(Message::SearchResultsLoaded(results));
+    assert_eq!(state.search_results.as_ref().unwrap().len(), 1);
+
+    // Search by content (FTS text_content match)
+    state.search_query = "pizza".into();
+    let results = state.vault.search_library_hits("pizza").unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].document_id, "doc_search_2");
+    assert!(
+        results[0].snippet.to_lowercase().contains("pizza"),
+        "snippet should contain 'pizza', got: {}",
+        results[0].snippet
+    );
+
+    let _ = state.update(Message::SearchResultsLoaded(results));
+    assert_eq!(state.search_results.as_ref().unwrap().len(), 1);
+
+    // No matches for nonexistent term
+    state.search_query = "nonexistent".into();
+    let results = state.vault.search_library_hits("nonexistent").unwrap();
+    assert!(results.is_empty());
+
+    let _ = state.update(Message::SearchResultsLoaded(results));
+    assert_eq!(state.search_results.as_ref().unwrap().len(), 0);
+
+    // Empty query does not dispatch
+    let _task = state.update(Message::Search);
+}

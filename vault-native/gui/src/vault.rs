@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use vault_native::db::fts::MultiMatchResult;
-use vault_native::db::queries::DocumentRow;
+use vault_native::db::queries::{CollectionRow, DocumentRow, TagRow};
 use vault_native::ffi::DbHandle;
 
 #[derive(Clone)]
@@ -100,6 +100,26 @@ impl Vault {
 
     pub fn list_documents(&self) -> Result<Vec<DocumentRow>> {
         Ok(self.db.list_documents()?)
+    }
+
+    /// List documents matching a collection/tag/favorite filter.
+    pub fn list_documents_filtered(
+        &self,
+        collection_id: Option<String>,
+        favorite_only: bool,
+        tag_id: Option<String>,
+    ) -> Result<Vec<DocumentRow>> {
+        Ok(self
+            .db
+            .list_documents_filtered(1000, 0, collection_id, favorite_only, tag_id)?)
+    }
+
+    pub fn list_collections(&self) -> Result<Vec<CollectionRow>> {
+        Ok(self.db.list_collections()?)
+    }
+
+    pub fn list_tags(&self) -> Result<Vec<TagRow>> {
+        Ok(self.db.list_tags()?)
     }
 
     #[allow(dead_code)]

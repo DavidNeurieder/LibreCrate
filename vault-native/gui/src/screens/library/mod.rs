@@ -1,17 +1,62 @@
 use iced::{
     widget::{
-        button, column, container, image, pick_list, row, scrollable, text, text_input, Column, Row,
+        button, column, container, image, pick_list, row, scrollable, text, text_input, Column,
+        Row, Space,
     },
     Element, Length, Task,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::Navigation;
+use crate::theme::tokens;
 use crate::vault::Vault;
-use crate::widgets::document_card;
+use crate::widgets::{common, document_card, sidebar};
 use vault_native::db::fts::DocumentSearchHit;
-use vault_native::db::queries::DocumentRow;
+use vault_native::db::queries::{CollectionRow, DocumentRow, TagRow};
+
+/// The library view selected in the sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LibraryFilter {
+    All,
+    Favorites,
+    Recent,
+    ContinueReading,
+    Collection { id: String, name: String },
+    Tag { id: String, name: String },
+}
+
+impl LibraryFilter {
+    pub fn title(&self) -> String {
+        match self {
+            LibraryFilter::All => "All documents".into(),
+            LibraryFilter::Favorites => "Favorites".into(),
+            LibraryFilter::Recent => "Recent".into(),
+            LibraryFilter::ContinueReading => "Continue reading".into(),
+            LibraryFilter::Collection { name, .. } => {
+                if name.is_empty() {
+                    "Collection".into()
+                } else {
+                    name.clone()
+                }
+            }
+            LibraryFilter::Tag { name, .. } => format!("#{name}"),
+        }
+    }
+
+    /// Client-side predicate for filters that only need document columns.
+    /// Tag filters are resolved through the database and handled separately.
+    fn matches(&self, doc: &DocumentRow) -> bool {
+        match self {
+            LibraryFilter::All => true,
+            LibraryFilter::Favorites => doc.is_favorite,
+            LibraryFilter::Recent => doc.last_opened_at > 0,
+            LibraryFilter::ContinueReading => doc.current_page > 0,
+            LibraryFilter::Collection { id, .. } => doc.collection_id.as_deref() == Some(id),
+            LibraryFilter::Tag { .. } => true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortOption {
@@ -99,8 +144,14 @@ impl std::fmt::Display for TypeFilter {
 pub enum Message {
     SearchChanged(String),
     Search,
+    ClearSearch,
     SortChanged(SortOption),
     FilterChanged(TypeFilter),
+    FilterSelected(LibraryFilter),
+    CollectionsLoaded(Result<Vec<CollectionRow>, String>),
+    TagsLoaded(Result<Vec<TagRow>, String>),
+    TagDocumentsLoaded(Result<Vec<DocumentRow>, String>),
+    DetailsTagsLoaded(Vec<TagRow>),
     ToggleFavorite(String),
     RequestDelete(String),
     ConfirmDelete(String),
@@ -134,6 +185,11 @@ pub struct State {
     pub thumbnails: HashMap<String, image::Handle>,
     pub sort_option: SortOption,
     pub type_filter: TypeFilter,
+    pub filter: LibraryFilter,
+    pub collections: Vec<CollectionRow>,
+    pub tags: Vec<TagRow>,
+    pub tag_document_ids: Option<HashSet<String>>,
+    pub details_tags: Vec<TagRow>,
     pub pending_delete_id: Option<String>,
     pub info_doc_id: Option<String>,
     pub rename_name: String,
@@ -151,11 +207,16 @@ impl State {
             thumbnails: HashMap::new(),
             sort_option: SortOption::RecentlyOpened,
             type_filter: TypeFilter::All,
+            filter: LibraryFilter::All,
+            collections: Vec::new(),
+            tags: Vec::new(),
+            tag_document_ids: None,
+            details_tags: Vec::new(),
             pending_delete_id: None,
             info_doc_id: None,
             rename_name: String::new(),
         };
-        let task = state.reload();
+        let task = Task::batch([state.reload(), state.reload_taxonomy()]);
         (state, task)
     }
 
@@ -173,10 +234,41 @@ impl State {
         )
     }
 
+    fn reload_taxonomy(&self) -> Task<crate::app::Message> {
+        let vault = self.vault.clone();
+        let collections = Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    vault.list_collections().map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            |result| crate::app::Message::Library(Message::CollectionsLoaded(result)),
+        );
+        let vault = self.vault.clone();
+        let tags = Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || vault.list_tags().map_err(|e| e.to_string()))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            |result| crate::app::Message::Library(Message::TagsLoaded(result)),
+        );
+        Task::batch([collections, tags])
+    }
+
     fn filtered_documents(&self) -> Vec<&DocumentRow> {
         self.documents
             .iter()
             .filter(|d| self.type_filter.matches_mime(&d.mime_type))
+            .filter(|d| self.filter.matches(d))
+            .filter(|d| {
+                self.tag_document_ids
+                    .as_ref()
+                    .map(|ids| ids.contains(&d.id))
+                    .unwrap_or(true)
+            })
             .collect()
     }
 
@@ -200,6 +292,59 @@ impl State {
         match message {
             Message::SearchChanged(query) => {
                 self.search_query = query;
+                Task::none()
+            }
+            Message::ClearSearch => {
+                self.search_query.clear();
+                self.search_results = None;
+                Task::none()
+            }
+            Message::FilterSelected(filter) => {
+                self.filter = filter;
+                self.tag_document_ids = None;
+                if let LibraryFilter::Tag { id, .. } = &self.filter {
+                    let tag_id = id.clone();
+                    let vault = self.vault.clone();
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                vault
+                                    .list_documents_filtered(None, false, Some(tag_id))
+                                    .map_err(|e| e.to_string())
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                        },
+                        |result| crate::app::Message::Library(Message::TagDocumentsLoaded(result)),
+                    );
+                }
+                Task::none()
+            }
+            Message::CollectionsLoaded(result) => {
+                match result {
+                    Ok(collections) => self.collections = collections,
+                    Err(error) => tracing::warn!("Could not load collections: {error}"),
+                }
+                Task::none()
+            }
+            Message::TagsLoaded(result) => {
+                match result {
+                    Ok(tags) => self.tags = tags,
+                    Err(error) => tracing::warn!("Could not load tags: {error}"),
+                }
+                Task::none()
+            }
+            Message::TagDocumentsLoaded(result) => {
+                match result {
+                    Ok(documents) => {
+                        self.tag_document_ids = Some(documents.into_iter().map(|d| d.id).collect())
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+                Task::none()
+            }
+            Message::DetailsTagsLoaded(tags) => {
+                self.details_tags = tags;
                 Task::none()
             }
             Message::Search => {
@@ -267,13 +412,25 @@ impl State {
             }
             Message::ShowDocumentInfo(id) => {
                 if let Some(doc) = self.documents.iter().find(|d| d.id == id) {
-                    self.info_doc_id = Some(id);
+                    self.info_doc_id = Some(id.clone());
                     self.rename_name = doc.title.clone();
                 }
-                Task::none()
+                self.details_tags.clear();
+                let vault = self.vault.clone();
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            vault.db.get_tags_for_document(id).unwrap_or_default()
+                        })
+                        .await
+                        .unwrap_or_default()
+                    },
+                    |tags| crate::app::Message::Library(Message::DetailsTagsLoaded(tags)),
+                )
             }
             Message::HideDocumentInfo => {
                 self.info_doc_id = None;
+                self.details_tags.clear();
                 Task::none()
             }
             Message::RenameNameChanged(name) => {
@@ -493,63 +650,47 @@ impl State {
         let filter_row = TypeFilter::ALL
             .iter()
             .fold(Row::new().spacing(6), |row, &f| {
-                let is_active = self.type_filter == f;
-                let label = text(format!("{f}")).size(12);
-                let chip = if is_active {
-                    button(label).style(|_theme, _status| button::Style {
-                        background: Some(iced::Background::Color(iced::Color::from_rgb(
-                            0.25, 0.45, 0.7,
-                        ))),
-                        text_color: iced::Color::WHITE,
-                        border: iced::Border {
-                            color: iced::Color::from_rgb(0.3, 0.5, 0.8),
-                            width: 1.0,
-                            radius: 12.0.into(),
-                        },
-                        ..Default::default()
-                    })
-                } else {
-                    button(label).style(|_theme, _status| button::Style {
-                        background: Some(iced::Background::Color(iced::Color::from_rgb(
-                            0.15, 0.15, 0.17,
-                        ))),
-                        text_color: iced::Color::from_rgb(0.7, 0.72, 0.75),
-                        border: iced::Border {
-                            color: iced::Color::from_rgb(0.25, 0.25, 0.28),
-                            width: 1.0,
-                            radius: 12.0.into(),
-                        },
-                        ..Default::default()
-                    })
-                };
-                row.push(chip.on_press(Message::FilterChanged(f)))
+                row.push(common::chip(
+                    format!("{f}"),
+                    self.type_filter == f,
+                    Message::FilterChanged(f),
+                ))
             });
 
-        let subtitle = match self.documents.len() {
-            0 => "No documents".to_string(),
-            1 => "1 document".to_string(),
-            n => format!("{n} documents"),
-        };
-        let title_bar = crate::widgets::common::navbar("LibreCrate", Some(subtitle), None);
+        let visible_count = self.filtered_documents().len();
+        let subtitle = format!(
+            "{} · {}",
+            self.filter.title(),
+            match visible_count {
+                1 => "1 document".to_string(),
+                n => format!("{n} documents"),
+            }
+        );
+        let title_bar = common::navbar("LibreCrate", Some(subtitle), None);
 
-        let toolbar = crate::widgets::common::elevated_bar(
+        let clear_search: Element<'_, Message> = if self.search_query.is_empty() {
+            row![].into()
+        } else {
+            common::subtle_button("Clear")
+                .on_press(Message::ClearSearch)
+                .into()
+        };
+
+        let toolbar = common::elevated_bar(
             row![
                 text_input("Search documents...", &self.search_query)
                     .on_input(Message::SearchChanged)
                     .on_submit(Message::Search)
                     .width(Length::Fill),
-                crate::widgets::common::subtle_button("⚙").on_press(Message::NavigateToSettings),
-                crate::widgets::common::subtle_button("+").on_press(Message::Import),
-                crate::widgets::common::subtle_button("⬇").on_press(Message::NavigateToExport),
-                crate::widgets::common::subtle_button("ZIP")
-                    .on_press(Message::NavigateToExportDocs),
+                clear_search,
+                common::subtle_button("+ Import").on_press(Message::Import),
             ]
             .spacing(10)
             .padding(iced::Padding::new(8.0).left(16.0).right(16.0))
             .align_y(iced::Alignment::Center),
         );
 
-        let filter_bar = crate::widgets::common::elevated_bar(
+        let filter_bar = common::elevated_bar(
             row![sort_picker, text("").width(Length::Fill), filter_row]
                 .spacing(10)
                 .padding(iced::Padding::new(8.0).left(16.0).right(16.0))
@@ -568,7 +709,9 @@ impl State {
                 column![
                     text("Error")
                         .size(18)
-                        .color(iced::Color::from_rgb(1.0, 0.3, 0.3)),
+                        .style(|theme: &iced::Theme| iced::widget::text::Style {
+                            color: Some(tokens(theme).danger),
+                        }),
                     text(err).size(14),
                 ]
                 .spacing(8)
@@ -581,12 +724,7 @@ impl State {
             .into()
         } else if let Some(ref results) = self.search_results {
             if results.is_empty() {
-                container(text("No results found.").size(16))
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into()
+                common::empty_state("No results found", "Try a different search term.")
             } else {
                 let list = results
                     .iter()
@@ -594,24 +732,18 @@ impl State {
                         let page = hit.page_number.unwrap_or(0).max(0) as usize;
                         let card = column![
                             text(&hit.title).size(14).width(300),
-                            text(format!(
+                            common::muted(format!(
                                 "{}  •  {} match(es)",
                                 hit.location_label, hit.match_count
                             ))
-                            .size(11)
-                            .color(iced::Color::from_rgb(0.6, 0.64, 0.7)),
-                            button(
-                                text(plain_snippet(&hit.snippet))
-                                    .size(11)
-                                    .color(iced::Color::from_rgb(0.6, 0.64, 0.7)),
-                            )
-                            .on_press(Message::OpenSearchMatch(hit.document_id.clone(), page)),
-                            button("Open").on_press(Message::OpenDocument(hit.document_id.clone())),
+                            .size(11),
+                            button(text(plain_snippet(&hit.snippet)).size(11))
+                                .on_press(Message::OpenSearchMatch(hit.document_id.clone(), page,))
+                                .style(common::subtle_button_style),
+                            common::subtle_button("Open")
+                                .on_press(Message::OpenDocument(hit.document_id.clone())),
                         ];
-                        col.push(
-                            container(card.spacing(4).padding(12))
-                                .style(crate::widgets::common::card_style()),
-                        )
+                        col.push(container(card.spacing(6).padding(12)).style(common::card_style()))
                     });
                 scrollable(list).into()
             }
@@ -620,46 +752,70 @@ impl State {
             if filtered.is_empty() {
                 let hint = if self.type_filter != TypeFilter::All {
                     "No documents match this filter."
+                } else if self.filter != LibraryFilter::All {
+                    "Nothing in this view yet."
                 } else {
-                    "Press Ctrl+I or tap + to import files."
+                    "Press Ctrl+I or use Import to add files."
                 };
-                container(
-                    column![text("No documents yet").size(18), text(hint).size(13),]
-                        .spacing(8)
-                        .align_x(iced::Alignment::Center),
-                )
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+                common::empty_state("No documents", hint)
             } else {
                 let grid =
                     filtered
-                        .chunks(4)
+                        .chunks(3)
                         .fold(Column::new().spacing(12).padding(16), |col, chunk| {
-                            col.push(
-                                chunk
-                                    .iter()
-                                    .fold(Row::new().spacing(12).width(Length::Fill), |row, doc| {
-                                        let thumb = self.thumbnails.get(&doc.id);
-                                        row.push(document_card::view(doc, thumb))
-                                    })
-                                    .width(Length::Fill),
-                            )
+                            let mut row = Row::new().spacing(12).width(Length::Fill);
+                            for doc in chunk {
+                                let thumb = self.thumbnails.get(&doc.id);
+                                row = row.push(document_card::view(doc, thumb));
+                            }
+                            for _ in chunk.len()..3 {
+                                row = row.push(Space::new().width(Length::Fill));
+                            }
+                            col.push(row)
                         });
                 scrollable(grid).into()
             }
         };
 
-        let mut content = column![title_bar, toolbar, filter_bar, body];
+        let sidebar = sidebar::view(sidebar::SidebarData {
+            selected: &self.filter,
+            collections: &self.collections,
+            tags: &self.tags,
+            total: self.documents.len(),
+            favorites: self.documents.iter().filter(|d| d.is_favorite).count(),
+            recent: self
+                .documents
+                .iter()
+                .filter(|d| d.last_opened_at > 0)
+                .count(),
+            continuing: self.documents.iter().filter(|d| d.current_page > 0).count(),
+        });
 
+        let mut content_area = column![toolbar, filter_bar, body].width(Length::Fill);
         if let Some(ref doc_id) = self.info_doc_id {
             if let Some(doc) = self.documents.iter().find(|d| d.id == *doc_id) {
                 let info_panel = self.info_panel(doc);
-                content = content.push(info_panel);
+                let main = row![sidebar, content_area, info_panel]
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                return container(column![title_bar, main])
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into();
             }
         }
+        content_area = content_area.height(Length::Fill);
+
+        let page = container(column![
+            title_bar,
+            row![sidebar, content_area].height(Length::Fill)
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|theme| container::Style {
+            background: Some(iced::Background::Color(tokens(theme).background)),
+            ..Default::default()
+        });
 
         if let Some(ref delete_id) = self.pending_delete_id.clone() {
             let doc_name = self
@@ -669,18 +825,29 @@ impl State {
                 .map(|d| d.title.clone())
                 .unwrap_or_default();
             let did = delete_id.clone();
-            let dname = doc_name.clone();
-            let overlay = Self::delete_dialog(did, dname);
-            return container(column![content, overlay])
+            let overlay = Self::delete_dialog(did, doc_name);
+            return iced::widget::stack![page, overlay]
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into();
         }
 
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        page.into()
+    }
+
+    fn meta_row<'a>(label: &'a str, value: String) -> Element<'a, Message> {
+        row![
+            text(label)
+                .size(12)
+                .width(Length::Fixed(88.0))
+                .style(|theme: &iced::Theme| iced::widget::text::Style {
+                    color: Some(tokens(theme).text_muted),
+                }),
+            text(value).size(12),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+        .into()
     }
 
     fn info_panel(&self, doc: &DocumentRow) -> Element<'_, Message> {
@@ -691,19 +858,13 @@ impl State {
             .unwrap_or(&doc.mime_type)
             .to_uppercase();
 
-        let size_display = format_file_size(doc.file_size);
-
         let imported_display = if doc.imported_at > 0 {
-            format_timestamp(doc.imported_at)
+            common::format_relative_timestamp(doc.imported_at)
         } else {
             "Unknown".into()
         };
 
-        let opened_display = if doc.last_opened_at > 0 {
-            format_timestamp(doc.last_opened_at)
-        } else {
-            "Never".into()
-        };
+        let opened_display = common::format_relative_timestamp(doc.last_opened_at);
 
         let page_display = if doc.page_count > 0 {
             doc.page_count.to_string()
@@ -711,14 +872,21 @@ impl State {
             "-".into()
         };
 
-        let content = column![
+        let collection_name = doc
+            .collection_id
+            .as_ref()
+            .and_then(|id| self.collections.iter().find(|c| &c.id == id))
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "-".into());
+
+        let mut details = column![
             row![
-                text("Document Info").size(16),
+                text("Details").size(16),
                 text("").width(Length::Fill),
                 button(text("×").size(14))
                     .on_press(Message::HideDocumentInfo)
-                    .style(|_theme, _status| button::Style {
-                        text_color: iced::Color::from_rgb(0.7, 0.7, 0.7),
+                    .style(|theme: &iced::Theme, _status| button::Style {
+                        text_color: tokens(theme).text_muted,
                         background: None,
                         border: iced::Border::default(),
                         ..Default::default()
@@ -727,9 +895,12 @@ impl State {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             row![
-                text("Title:")
+                text("Title")
                     .size(12)
-                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
+                    .width(Length::Fixed(88.0))
+                    .style(|theme: &iced::Theme| iced::widget::text::Style {
+                        color: Some(tokens(theme).text_muted),
+                    }),
                 text_input("Document title", &self.rename_name)
                     .on_input(Message::RenameNameChanged)
                     .on_submit(Message::ConfirmRename(doc.id.clone()))
@@ -737,60 +908,67 @@ impl State {
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
-            row![
-                text("Type:")
-                    .size(12)
-                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
-                text(mime_display).size(12),
-            ]
-            .spacing(8),
-            row![
-                text("Size:")
-                    .size(12)
-                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
-                text(size_display).size(12),
-            ]
-            .spacing(8),
-            row![
-                text("Pages:")
-                    .size(12)
-                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
-                text(page_display).size(12),
-            ]
-            .spacing(8),
-            row![
-                text("Author:")
-                    .size(12)
-                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
-                text(if doc.author.is_empty() {
-                    "-".into()
-                } else {
-                    doc.author.clone()
-                })
-                .size(12),
-            ]
-            .spacing(8),
-            row![
-                text("Imported:")
-                    .size(12)
-                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
-                text(imported_display).size(12),
-            ]
-            .spacing(8),
-            row![
-                text("Last opened:")
-                    .size(12)
-                    .color(iced::Color::from_rgb(0.6, 0.6, 0.6)),
-                text(opened_display).size(12),
-            ]
-            .spacing(8),
         ]
-        .spacing(8)
-        .padding(16);
+        .spacing(8);
 
-        container(content)
-            .width(Length::Fixed(360.0))
-            .style(crate::widgets::common::card_style())
+        details = details.push(Self::meta_row("Type", mime_display));
+        details = details.push(Self::meta_row("Size", format_file_size(doc.file_size)));
+        details = details.push(Self::meta_row("Pages", page_display));
+        details = details.push(Self::meta_row(
+            "Author",
+            if doc.author.is_empty() {
+                "-".into()
+            } else {
+                doc.author.clone()
+            },
+        ));
+        details = details.push(Self::meta_row("Collection", collection_name));
+        details = details.push(Self::meta_row("Imported", imported_display));
+        details = details.push(Self::meta_row("Last opened", opened_display));
+
+        if doc.page_count > 0 && doc.current_page > 0 {
+            let progress = (doc.current_page as f32 / doc.page_count as f32).clamp(0.0, 1.0);
+            details = details.push(common::progress_bar(progress));
+            details = details.push(common::muted(format!(
+                "{} of {} pages",
+                doc.current_page, doc.page_count
+            )));
+        }
+
+        if !self.details_tags.is_empty() {
+            let mut tags_row = Row::new().spacing(6);
+            for tag in &self.details_tags {
+                tags_row = tags_row.push(
+                    container(text(tag.name.clone()).size(11))
+                        .padding(iced::Padding::new(2.0).horizontal(8.0))
+                        .style(|theme| {
+                            let t = tokens(theme);
+                            container::Style {
+                                background: Some(iced::Background::Color(t.accent_soft)),
+                                border: iced::Border {
+                                    radius: crate::theme::radius::PILL.into(),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            }
+                        }),
+                );
+            }
+            details = details.push(tags_row);
+        }
+
+        details = details.push(
+            row![
+                common::subtle_button("Open").on_press(Message::OpenDocument(doc.id.clone())),
+                common::subtle_button("Delete").on_press(Message::RequestDelete(doc.id.clone())),
+            ]
+            .spacing(8),
+        );
+
+        container(details.spacing(10).padding(16))
+            .width(Length::Fixed(320.0))
+            .height(Length::Fill)
+            .style(common::sidebar_style())
             .into()
     }
 
@@ -833,10 +1011,8 @@ impl State {
             .center_y(Length::Fill)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(iced::Background::Color(iced::Color::from_rgba(
-                    0.0, 0.0, 0.0, 0.5,
-                ))),
+            .style(|theme| container::Style {
+                background: Some(iced::Background::Color(tokens(theme).overlay)),
                 ..Default::default()
             })
             .into()
@@ -850,32 +1026,6 @@ fn format_file_size(bytes: i64) -> String {
         format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
-
-fn format_timestamp(ts: i64) -> String {
-    if ts <= 0 {
-        return "Unknown".into();
-    }
-    let secs = ts;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let diff = now - secs;
-    if diff < 0 {
-        return "Just now".into();
-    }
-    if diff < 60 {
-        format!("{}s ago", diff)
-    } else if diff < 3600 {
-        format!("{}m ago", diff / 60)
-    } else if diff < 86400 {
-        format!("{}h ago", diff / 3600)
-    } else if diff < 604800 {
-        format!("{}d ago", diff / 86400)
-    } else {
-        format!("{}w ago", diff / 604800)
     }
 }
 
@@ -929,315 +1079,4 @@ fn plain_snippet(snippet: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::vault::tests::make_test_vault;
-    #[test]
-    fn test_search_changed() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        let _ = state.update(Message::SearchChanged("hello".into()));
-        assert_eq!(state.search_query, "hello");
-    }
-
-    #[test]
-    fn test_open_navigation_routes_viewer_documents() {
-        let vault = make_test_vault();
-        for (mime, expect_viewer) in [
-            ("application/pdf", true),
-            ("application/epub+zip", true),
-            ("application/x-mobipocket-ebook", true),
-            ("application/x-fictionbook+xml", true),
-            ("application/x-cbr", true),
-            ("application/vnd.comicbook+zip", true),
-            ("image/png", false),
-            ("text/plain", false),
-            ("application/vnd.apple.pkpass", false),
-        ] {
-            let doc = DocumentRow {
-                mime_type: mime.to_string(),
-                ..DocumentRow::default()
-            };
-            let nav = open_navigation(&doc, vault.clone());
-            let is_viewer = matches!(nav, Navigation::OpenViewer(..));
-            assert_eq!(is_viewer, expect_viewer, "mime: {mime}");
-        }
-    }
-
-    #[test]
-    fn test_documents_loaded_success() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = true;
-        let _ = state.update(Message::DocumentsLoaded(Ok(Vec::new())));
-        assert!(!state.loading);
-        assert!(state.documents.is_empty());
-    }
-
-    #[test]
-    fn test_documents_loaded_error() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = true;
-        let _ = state.update(Message::DocumentsLoaded(Err("fail".into())));
-        assert!(!state.loading);
-        assert_eq!(state.error, Some("fail".into()));
-    }
-
-    #[test]
-    fn test_navigation_messages_no_panic() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        let _ = state.update(Message::NavigateToSettings);
-        let _ = state.update(Message::NavigateToExport);
-    }
-
-    #[test]
-    fn test_view_loading() {
-        let vault = make_test_vault();
-        let (state, _task) = State::new(vault);
-        let _view = state.view();
-    }
-
-    #[test]
-    fn test_view_empty_documents() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let _view = state.view();
-    }
-
-    #[test]
-    fn test_view_with_error() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        state.error = Some("Database error".into());
-        let _view = state.view();
-    }
-
-    #[test]
-    fn test_view_with_search_query() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        state.search_query = "test query".into();
-        let _view = state.view();
-    }
-
-    #[test]
-    fn test_ui_library_loading_shows_text() {
-        let vault = make_test_vault();
-        let (state, _task) = State::new(vault);
-        let mut ui = iced_test::simulator(state.view());
-        assert!(ui.find("Loading documents...").is_ok());
-    }
-
-    #[test]
-    fn test_ui_library_empty_shows_hint() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let mut ui = iced_test::simulator(state.view());
-        assert!(ui.find("No documents yet").is_ok());
-    }
-
-    #[test]
-    fn test_ui_library_error_shown() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        state.error = Some("Database error".into());
-        let mut ui = iced_test::simulator(state.view());
-        assert!(ui.find("Database error").is_ok());
-    }
-
-    #[test]
-    fn test_ui_library_settings_button() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let mut ui = iced_test::simulator(state.view());
-        ui.click("⚙").unwrap();
-        let msgs: Vec<Message> = ui.into_messages().collect();
-        assert!(!msgs.is_empty());
-        assert!(msgs
-            .iter()
-            .any(|m| matches!(m, Message::NavigateToSettings)));
-    }
-
-    #[test]
-    fn test_imported_ok_triggers_reload() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let _ = state.update(Message::Imported(Ok(1)));
-        assert!(state.loading);
-    }
-
-    #[test]
-    fn test_imported_ok_zero_does_nothing() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let _ = state.update(Message::Imported(Ok(0)));
-        assert!(!state.loading);
-        assert!(state.error.is_none());
-    }
-
-    #[test]
-    fn test_imported_error_sets_error() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let _ = state.update(Message::Imported(Err("import failed".into())));
-        assert_eq!(state.error, Some("import failed".into()));
-        assert!(!state.loading);
-    }
-
-    #[test]
-    fn test_drop_result_ok_triggers_reload() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let _ = state.update(Message::DropResult(Ok(3)));
-        assert!(state.loading);
-    }
-
-    #[test]
-    fn test_drop_result_error_sets_state() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let _ = state.update(Message::DropResult(Err("drop failed".into())));
-        assert_eq!(state.error, Some("drop failed".into()));
-        assert!(!state.loading);
-    }
-
-    #[test]
-    fn test_ui_library_import_button_present() {
-        let vault = make_test_vault();
-        let (state, _task) = State::new(vault);
-        let mut ui = iced_test::simulator(state.view());
-        assert!(ui.find("+").is_ok());
-    }
-
-    #[test]
-    fn test_ui_library_header_subtitle() {
-        let vault = make_test_vault();
-        let (state, _task) = State::new(vault);
-        let mut ui = iced_test::simulator(state.view());
-        assert!(ui.find("LibreCrate").is_ok());
-        assert!(ui.find("No documents").is_ok());
-    }
-
-    #[test]
-    fn test_ui_library_export_button() {
-        let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        let mut ui = iced_test::simulator(state.view());
-        ui.click("⬇").unwrap();
-        let msgs: Vec<Message> = ui.into_messages().collect();
-        assert!(msgs.iter().any(|m| matches!(m, Message::NavigateToExport)));
-    }
-
-    #[test]
-    fn test_ui_search_placeholder() {
-        let vault = make_test_vault();
-        let (state, _task) = State::new(vault);
-        let mut ui = iced_test::simulator(state.view());
-        assert!(ui.find("Search documents...").is_ok());
-    }
-
-    #[test]
-    fn test_ui_search_with_imported_documents() {
-        let (vault, _dir) = crate::vault::tests::make_test_vault_with_dir();
-        let file_path = _dir.path().join("hello.txt");
-        std::fs::write(&file_path, b"Hello, world!").unwrap();
-        vault.import_file(&file_path).unwrap();
-
-        let docs = vault.list_documents().unwrap();
-
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-        state.documents = docs;
-
-        let mut ui = iced_test::simulator(state.view());
-        assert!(ui.find("hello.txt").is_ok());
-    }
-
-    #[test]
-    fn test_search_finds_documents_by_title_and_content() {
-        let (vault, _dir) = crate::vault::tests::make_test_vault_with_dir();
-
-        vault
-            .db
-            .add_document_full(
-                DocumentRow {
-                    id: "doc_search_1".into(),
-                    title: "Rust Programming".into(),
-                    file_name: "rust.txt".into(),
-                    mime_type: "text/plain".into(),
-                    file_path: "files/doc_search_1".into(),
-                    file_size: 50,
-                    ..Default::default()
-                },
-                Some("Learn Rust ownership and borrowing".into()),
-            )
-            .unwrap();
-
-        vault
-            .db
-            .add_document_full(
-                DocumentRow {
-                    id: "doc_search_2".into(),
-                    title: "Italian Cooking".into(),
-                    file_name: "cooking.txt".into(),
-                    mime_type: "text/plain".into(),
-                    file_path: "files/doc_search_2".into(),
-                    file_size: 100,
-                    ..Default::default()
-                },
-                Some("Pasta recipes and pizza dough".into()),
-            )
-            .unwrap();
-
-        let (mut state, _task) = State::new(vault);
-        state.loading = false;
-
-        // Search by title
-        state.search_query = "Rust".into();
-        let results = state.vault.search_library_hits("Rust").unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].document_id, "doc_search_1");
-
-        let _ = state.update(Message::SearchResultsLoaded(results));
-        assert_eq!(state.search_results.as_ref().unwrap().len(), 1);
-
-        // Search by content (FTS text_content match)
-        state.search_query = "pizza".into();
-        let results = state.vault.search_library_hits("pizza").unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].document_id, "doc_search_2");
-        assert!(
-            results[0].snippet.to_lowercase().contains("pizza"),
-            "snippet should contain 'pizza', got: {}",
-            results[0].snippet
-        );
-
-        let _ = state.update(Message::SearchResultsLoaded(results));
-        assert_eq!(state.search_results.as_ref().unwrap().len(), 1);
-
-        // No matches for nonexistent term
-        state.search_query = "nonexistent".into();
-        let results = state.vault.search_library_hits("nonexistent").unwrap();
-        assert!(results.is_empty());
-
-        let _ = state.update(Message::SearchResultsLoaded(results));
-        assert_eq!(state.search_results.as_ref().unwrap().len(), 0);
-
-        // Empty query does not dispatch
-        let _task = state.update(Message::Search);
-    }
-}
+mod tests;

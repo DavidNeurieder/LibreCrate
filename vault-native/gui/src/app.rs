@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use crate::config::Config;
 use crate::dnd;
 use crate::screens::{self, Navigation};
+use crate::theme::ThemePreference;
 
 struct DndPending(Arc<Mutex<VecDeque<PathBuf>>>);
 
@@ -46,6 +47,7 @@ pub enum Message {
     Navigate(Navigation),
     FileDropped(PathBuf),
     WindowReady(Option<u32>),
+    ThemeChanged(ThemePreference),
 }
 
 pub struct App {
@@ -53,6 +55,8 @@ pub struct App {
     pub dnd: dnd::Dnd,
     pub dnd_pending: Arc<Mutex<VecDeque<PathBuf>>>,
     pub viewer_cache: VecDeque<screens::viewer::CachedViewer>,
+    pub config: Config,
+    pub theme: ThemePreference,
 }
 
 const VIEWER_CACHE_MAX: usize = 2;
@@ -60,6 +64,7 @@ const VIEWER_SCROLL_STEP: f32 = 50.0;
 
 pub fn boot() -> (App, Task<Message>) {
     let config = Config::load();
+    let theme = ThemePreference::from_config(&config.theme);
 
     let dnd = dnd::Dnd::new();
     let dnd_pending = dnd.pending();
@@ -94,6 +99,8 @@ pub fn boot() -> (App, Task<Message>) {
                 dnd,
                 dnd_pending,
                 viewer_cache: VecDeque::new(),
+                config,
+                theme,
             },
             xid_task.map(Message::WindowReady),
         )
@@ -105,6 +112,8 @@ pub fn boot() -> (App, Task<Message>) {
                 dnd,
                 dnd_pending,
                 viewer_cache: VecDeque::new(),
+                config,
+                theme,
             },
             xid_task.map(Message::WindowReady),
         )
@@ -163,6 +172,14 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::Navigate(nav) => handle_navigation(app, nav),
+        Message::ThemeChanged(preference) => {
+            app.theme = preference;
+            app.config.theme = preference.as_str().to_string();
+            if let Err(error) = app.config.save() {
+                tracing::warn!("Could not persist theme preference: {error}");
+            }
+            Task::none()
+        }
         Message::WindowReady(Some(xid)) => {
             app.dnd.start(xid);
             Task::none()
@@ -219,7 +236,7 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
             task
         }
         Navigation::Settings(vault) => {
-            let state = screens::settings::State::new(vault);
+            let state = screens::settings::State::new(vault, app.theme);
             app.screen = Screen::Settings(state);
             Task::none()
         }
@@ -402,8 +419,8 @@ fn viewer_keyboard_handler(
     Some(Message::Viewer(viewer_msg))
 }
 
-pub fn theme(_app: &App) -> Theme {
-    Theme::Dark
+pub fn theme(app: &App) -> Theme {
+    app.theme.resolve(crate::theme::system_prefers_dark())
 }
 
 #[cfg(test)]
@@ -455,6 +472,8 @@ mod tests {
             dnd: dnd::Dnd::new(),
             dnd_pending: Arc::new(Mutex::new(VecDeque::new())),
             viewer_cache: VecDeque::new(),
+            config: Config::default(),
+            theme: ThemePreference::System,
         };
         let task = update(&mut app, Message::Navigate(Navigation::FirstRun));
         assert!(matches!(&app.screen, Screen::FirstRun(_)));

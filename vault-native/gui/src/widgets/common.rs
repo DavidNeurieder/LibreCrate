@@ -1,29 +1,32 @@
-use iced::widget::{button, column, container, row, rule, text, text_input, Button, Column};
-use iced::{Background, Border, Color, Element, Length};
+use iced::widget::{button, column, container, row, rule, text, text_input, Button, Row, Space};
+use iced::{Background, Border, Element, Length, Padding};
 
-/// Style for a subtle, flat button on the dark theme (1px border, rounded, hover/pressed states).
-pub fn subtle_button_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
+use crate::theme::{radius, tokens};
+
+/// Style for a subtle, flat button (1px border, rounded, hover/pressed states).
+pub fn subtle_button_style(theme: &iced::Theme, status: button::Status) -> button::Style {
+    let t = tokens(theme);
     let base = button::Style {
-        background: Some(Background::Color(Color::from_rgb(0.14, 0.14, 0.16))),
-        text_color: Color::from_rgb(0.92, 0.92, 0.95),
+        background: Some(Background::Color(t.surface_raised)),
+        text_color: t.text,
         border: Border {
-            color: Color::from_rgb(0.28, 0.28, 0.32),
+            color: t.border,
             width: 1.0,
-            radius: 5.0.into(),
+            radius: radius::SM.into(),
         },
         ..Default::default()
     };
     match status {
         button::Status::Hovered => button::Style {
-            background: Some(Background::Color(Color::from_rgb(0.19, 0.19, 0.22))),
+            background: Some(Background::Color(t.card)),
             border: Border {
-                color: Color::from_rgb(0.36, 0.36, 0.42),
+                color: t.border_strong,
                 ..base.border
             },
             ..base
         },
         button::Status::Pressed => button::Style {
-            background: Some(Background::Color(Color::from_rgb(0.10, 0.10, 0.12))),
+            background: Some(Background::Color(t.surface)),
             ..base
         },
         _ => base,
@@ -35,39 +38,214 @@ pub fn subtle_button<'a, Message: Clone + 'a>(
     label: &'a str,
 ) -> Button<'a, Message, iced::Theme, iced::Renderer> {
     button(text(label))
-        .padding(iced::Padding::new(6.0).horizontal(10.0))
+        .padding(Padding::new(6.0).horizontal(10.0))
         .style(subtle_button_style)
+}
+
+/// Style for filter chips.
+pub fn chip_style(active: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let t = tokens(theme);
+        let base = if active {
+            button::Style {
+                background: Some(Background::Color(t.accent)),
+                text_color: t.accent_text,
+                border: Border {
+                    color: t.accent,
+                    width: 1.0,
+                    radius: radius::PILL.into(),
+                },
+                ..Default::default()
+            }
+        } else {
+            button::Style {
+                background: Some(Background::Color(t.surface_raised)),
+                text_color: t.text_muted,
+                border: Border {
+                    color: t.border,
+                    width: 1.0,
+                    radius: radius::PILL.into(),
+                },
+                ..Default::default()
+            }
+        };
+        match status {
+            button::Status::Hovered if !active => button::Style {
+                background: Some(Background::Color(t.card)),
+                border: Border {
+                    color: t.border_strong,
+                    ..base.border
+                },
+                ..base
+            },
+            _ => base,
+        }
+    }
+}
+
+/// A rounded filter chip that emits `msg` when pressed.
+pub fn chip<'a, Message: Clone + 'a>(
+    label: impl Into<String>,
+    active: bool,
+    msg: Message,
+) -> Button<'a, Message, iced::Theme, iced::Renderer> {
+    button(text(label.into()).size(12))
+        .padding(Padding::new(4.0).horizontal(10.0))
+        .style(chip_style(active))
+        .on_press(msg)
+}
+
+/// Style for sidebar navigation entries.
+pub fn nav_item_style(active: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let t = tokens(theme);
+        let base = button::Style {
+            background: if active {
+                Some(Background::Color(t.accent_soft))
+            } else {
+                None
+            },
+            text_color: if active { t.text } else { t.text_muted },
+            border: Border {
+                radius: radius::MD.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        match status {
+            button::Status::Hovered if !active => button::Style {
+                background: Some(Background::Color(t.surface_raised)),
+                ..base
+            },
+            button::Status::Pressed => button::Style {
+                background: Some(Background::Color(t.surface)),
+                ..base
+            },
+            _ => base,
+        }
+    }
+}
+
+/// A full-width sidebar entry with an optional count badge.
+pub fn nav_item<'a, Message: Clone + 'a>(
+    label: impl Into<String>,
+    count: Option<usize>,
+    active: bool,
+    msg: Message,
+) -> Button<'a, Message, iced::Theme, iced::Renderer> {
+    let mut content = Row::new()
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+        .push(text(label.into()).size(13));
+    content = content.push(Space::new().width(Length::Fill));
+    if let Some(count) = count {
+        content = content.push(text(count.to_string()).size(11));
+    }
+    button(content)
+        .width(Length::Fill)
+        .padding(Padding::new(6.0).horizontal(8.0))
+        .style(nav_item_style(active))
+        .on_press(msg)
 }
 
 /// Styling for a card container with border, rounded corners, and background.
 pub fn card_style() -> impl Fn(&iced::Theme) -> container::Style {
-    |_| container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.14, 0.14, 0.16))),
-        border: Border {
-            color: Color::from_rgb(0.25, 0.25, 0.28),
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        ..Default::default()
+    |theme| {
+        let t = tokens(theme);
+        container::Style {
+            background: Some(Background::Color(t.card)),
+            border: Border {
+                color: t.border,
+                width: 1.0,
+                radius: radius::MD.into(),
+            },
+            ..Default::default()
+        }
     }
 }
 
-/// Elevated dark bar with a 1px bottom rule, matching the navbar's look.
+/// Styling for the sidebar surface.
+pub fn sidebar_style() -> impl Fn(&iced::Theme) -> container::Style {
+    |theme| {
+        let t = tokens(theme);
+        container::Style {
+            background: Some(Background::Color(t.surface)),
+            border: Border {
+                color: t.border,
+                width: 0.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+/// Format a Unix timestamp as a short relative age ("3h ago").
+pub fn format_relative_timestamp(ts: i64) -> String {
+    if ts <= 0 {
+        return "Never".into();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let diff = now - ts;
+    if diff < 0 {
+        return "Just now".into();
+    }
+    if diff < 60 {
+        format!("{diff}s ago")
+    } else if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else if diff < 86400 {
+        format!("{}h ago", diff / 3600)
+    } else if diff < 604800 {
+        format!("{}d ago", diff / 86400)
+    } else {
+        format!("{}w ago", diff / 604800)
+    }
+}
+
+/// Text in the muted colour, for secondary metadata.
+pub fn muted<'a>(label: impl Into<String>) -> iced::widget::Text<'a, iced::Theme, iced::Renderer> {
+    text(label.into())
+        .size(12)
+        .style(|theme: &iced::Theme| iced::widget::text::Style {
+            color: Some(tokens(theme).text_muted),
+        })
+}
+
+/// A small uppercase section heading used in the sidebar and panels.
+pub fn section_label<'a>(label: &'a str) -> iced::widget::Text<'a, iced::Theme, iced::Renderer> {
+    text(label)
+        .size(10)
+        .style(|theme: &iced::Theme| iced::widget::text::Style {
+            color: Some(tokens(theme).text_faint),
+        })
+}
+
+/// Elevated bar with a 1px bottom rule, matching the navbar's look.
 pub fn elevated_bar<'a, Message: Clone + 'a>(
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     column![
         container(content.into())
             .width(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.12, 0.12, 0.14))),
-                ..Default::default()
+            .style(|theme| {
+                let t = tokens(theme);
+                container::Style {
+                    background: Some(Background::Color(t.surface)),
+                    ..Default::default()
+                }
             }),
-        rule::horizontal(1.0).style(|_| rule::Style {
-            color: Color::from_rgb(0.24, 0.24, 0.28),
-            radius: 0.0.into(),
-            fill_mode: rule::FillMode::Full,
-            snap: false,
+        rule::horizontal(1.0).style(|theme| {
+            let t = tokens(theme);
+            rule::Style {
+                color: t.border,
+                radius: 0.0.into(),
+                fill_mode: rule::FillMode::Full,
+                snap: false,
+            }
         }),
     ]
     .width(Length::Fill)
@@ -88,24 +266,23 @@ pub fn navbar<'a, Message: 'a + Clone>(
                 .align_y(iced::Alignment::Center),
         )
         .on_press(msg)
-        .padding(iced::Padding::new(6.0).horizontal(10.0))
+        .padding(Padding::new(6.0).horizontal(10.0))
         .style(subtle_button_style)
         .into()
     } else {
         row![].into()
     };
 
-    let mut title_col = Column::new().spacing(2).push(
-        text(title)
-            .size(19)
-            .font(iced::Font {
-                weight: iced::font::Weight::Bold,
-                ..iced::Font::DEFAULT
-            })
-            .wrapping(iced::widget::text::Wrapping::None),
-    );
+    let mut title_col = column![text(title)
+        .size(19)
+        .font(iced::Font {
+            weight: iced::font::Weight::Bold,
+            ..iced::Font::DEFAULT
+        })
+        .wrapping(iced::widget::text::Wrapping::None),]
+    .spacing(2);
     if let Some(sub) = subtitle {
-        title_col = title_col.push(text(sub).size(12).color(Color::from_rgb(0.6, 0.6, 0.65)));
+        title_col = title_col.push(muted(sub).size(12));
     }
 
     column![
@@ -113,19 +290,25 @@ pub fn navbar<'a, Message: 'a + Clone>(
             row![back, title_col]
                 .spacing(12)
                 .align_y(iced::Alignment::Center)
-                .padding(iced::Padding::new(12.0).left(16.0).right(16.0))
+                .padding(Padding::new(12.0).left(16.0).right(16.0))
                 .width(Length::Fill),
         )
         .width(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.12, 0.12, 0.14))),
-            ..Default::default()
+        .style(|theme| {
+            let t = tokens(theme);
+            container::Style {
+                background: Some(Background::Color(t.surface)),
+                ..Default::default()
+            }
         }),
-        rule::horizontal(1.0).style(|_| rule::Style {
-            color: Color::from_rgb(0.24, 0.24, 0.28),
-            radius: 0.0.into(),
-            fill_mode: rule::FillMode::Full,
-            snap: false,
+        rule::horizontal(1.0).style(|theme| {
+            let t = tokens(theme);
+            rule::Style {
+                color: t.border,
+                radius: 0.0.into(),
+                fill_mode: rule::FillMode::Full,
+                snap: false,
+            }
         }),
     ]
     .width(Length::Fill)
@@ -151,15 +334,16 @@ pub fn secure_field<'a, Message: Clone + 'a>(
             .width(Length::Fill),
         button(text(label).size(12))
             .on_press(on_toggle)
-            .padding(iced::Padding::new(6.0).horizontal(10.0))
-            .style(|_theme: &iced::Theme, _status| {
+            .padding(Padding::new(6.0).horizontal(10.0))
+            .style(|theme: &iced::Theme, _status| {
+                let t = tokens(theme);
                 button::Style {
                     background: None,
-                    text_color: Color::from_rgb(0.4, 0.6, 1.0),
+                    text_color: t.accent,
                     border: Border {
-                        color: Color::from_rgb(0.3, 0.45, 0.8),
+                        color: t.accent,
                         width: 1.0,
-                        radius: 4.0.into(),
+                        radius: radius::SM.into(),
                     },
                     ..Default::default()
                 }
@@ -168,4 +352,36 @@ pub fn secure_field<'a, Message: Clone + 'a>(
     .spacing(4)
     .align_y(iced::Alignment::Center)
     .into()
+}
+
+/// A centred empty/placeholder message.
+pub fn empty_state<'a, Message: 'a>(title: &'a str, hint: &'a str) -> Element<'a, Message> {
+    container(
+        column![text(title).size(18), muted(hint).size(13)]
+            .spacing(8)
+            .align_x(iced::Alignment::Center),
+    )
+    .center_x(Length::Fill)
+    .center_y(Length::Fill)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+/// A thin progress bar (0.0..=1.0) rendered with theme-aware colours.
+pub fn progress_bar<'a, Message: 'a>(progress: f32) -> Element<'a, Message> {
+    iced::widget::progress_bar(0.0..=1.0, progress.clamp(0.0, 1.0))
+        .girth(4.0)
+        .style(|theme| {
+            let t = tokens(theme);
+            iced::widget::progress_bar::Style {
+                background: Background::Color(t.progress_track),
+                bar: Background::Color(t.accent),
+                border: Border {
+                    radius: radius::PILL.into(),
+                    ..Default::default()
+                },
+            }
+        })
+        .into()
 }

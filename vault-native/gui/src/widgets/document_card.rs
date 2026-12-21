@@ -2,6 +2,7 @@ use iced::widget::{column, container, image, mouse_area, row, text};
 use iced::{Border, Color, Element, Length, Padding};
 
 use crate::screens::library;
+use crate::theme::{radius, tokens};
 use crate::widgets::common;
 use vault_native::db::queries::DocumentRow;
 
@@ -20,40 +21,58 @@ fn mime_badge(mime_type: &str) -> (&'static str, Color) {
     }
 }
 
+fn format_file_size(bytes: i64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+/// Reading progress as a ratio, when the document reports a page count.
+fn reading_progress(doc: &DocumentRow) -> Option<f32> {
+    if doc.page_count <= 0 || doc.current_page <= 0 {
+        return None;
+    }
+    Some((doc.current_page as f32 / doc.page_count as f32).clamp(0.0, 1.0))
+}
+
+/// A library document card with thumbnail, type badge, metadata and quick actions.
 pub fn view<'a>(
     doc: &'a DocumentRow,
     thumbnail: Option<&'a image::Handle>,
 ) -> Element<'a, library::Message> {
-    let thumb_element: iced::Element<'a, library::Message> = if let Some(handle) = thumbnail {
+    let thumb_element: Element<'a, library::Message> = if let Some(handle) = thumbnail {
         image::Image::new(handle.clone())
             .width(Length::Fill)
-            .height(110)
+            .height(120)
             .into()
     } else {
         let (label, color) = mime_badge(&doc.mime_type);
-        container(text(label).size(18).color(Color::from_rgb(0.8, 0.8, 0.8)))
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .width(Length::Fill)
-            .height(110)
-            .style(move |_| container::Style {
+        container(
+            text(label)
+                .size(18)
+                .color(Color::from_rgb(0.85, 0.85, 0.85)),
+        )
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .width(Length::Fill)
+        .height(120)
+        .style(move |theme| {
+            let t = tokens(theme);
+            container::Style {
                 background: Some(iced::Background::Color(Color {
-                    r: color.r * 0.35,
-                    g: color.g * 0.35,
-                    b: color.b * 0.35,
+                    r: color.r * if t.is_dark { 0.35 } else { 0.8 },
+                    g: color.g * if t.is_dark { 0.35 } else { 0.8 },
+                    b: color.b * if t.is_dark { 0.35 } else { 0.8 },
                     a: 1.0,
                 })),
                 ..Default::default()
-            })
-            .into()
-    };
-
-    let file_size = if doc.file_size > 1_000_000 {
-        format!("{:.1} MB", doc.file_size as f64 / 1_000_000.0)
-    } else if doc.file_size > 1_000 {
-        format!("{:.0} KB", doc.file_size as f64 / 1_000.0)
-    } else {
-        format!("{} B", doc.file_size)
+            }
+        })
+        .into()
     };
 
     let (badge_label, badge_color) = mime_badge(&doc.mime_type);
@@ -61,50 +80,78 @@ pub fn view<'a>(
     let star_color = if doc.is_favorite {
         Color::from_rgb(1.0, 0.85, 0.0)
     } else {
-        Color::from_rgb(0.4, 0.4, 0.4)
+        Color::from_rgb(0.5, 0.5, 0.5)
     };
     let star_label = if doc.is_favorite { "★" } else { "☆" };
+
+    let opened = if doc.last_opened_at > 0 {
+        common::format_relative_timestamp(doc.last_opened_at)
+    } else {
+        "Not opened".into()
+    };
+
+    let mut meta = column![].spacing(4);
+    meta = meta.push(
+        row![
+            container(text(badge_label).size(9).color(Color::WHITE))
+                .padding(Padding::new(2.0).left(6).right(6))
+                .style(move |_| container::Style {
+                    background: Some(iced::Background::Color(badge_color)),
+                    border: Border {
+                        radius: radius::SM.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            text(format_file_size(doc.file_size))
+                .size(10)
+                .style(|theme: &iced::Theme| iced::widget::text::Style {
+                    color: Some(tokens(theme).text_faint),
+                }),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
+    );
+    meta =
+        meta.push(
+            text(opened)
+                .size(10)
+                .style(|theme: &iced::Theme| iced::widget::text::Style {
+                    color: Some(tokens(theme).text_muted),
+                }),
+        );
+    if let Some(progress) = reading_progress(doc) {
+        meta = meta.push(common::progress_bar(progress));
+    }
 
     let card_content = column![
         thumb_element,
         column![
             text(&doc.title).size(13).width(Length::Fill),
+            meta,
             row![
-                container(
-                    text(badge_label)
-                        .size(9)
-                        .color(Color::from_rgb(0.9, 0.9, 0.9)),
-                )
-                .padding(Padding::new(2.0).left(6).right(6))
-                .style(move |_| container::Style {
-                    background: Some(iced::Background::Color(badge_color)),
-                    border: Border {
-                        radius: 4.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-                text(file_size)
-                    .size(10)
-                    .color(Color::from_rgb(0.5, 0.5, 0.5)),
                 text("").width(Length::Fill),
-                mouse_area(text("×").size(12).color(Color::from_rgb(0.5, 0.3, 0.3)),)
+                mouse_area(text("×").size(12).color(Color::from_rgb(0.6, 0.4, 0.4)))
                     .on_press(library::Message::RequestDelete(doc.id.clone())),
-                mouse_area(text("i").size(10).color(Color::from_rgb(0.4, 0.5, 0.7)),)
+                mouse_area(text("i").size(11).color(Color::from_rgb(0.5, 0.6, 0.8)))
                     .on_press(library::Message::ShowDocumentInfo(doc.id.clone())),
-                mouse_area(text(star_label).size(12).color(star_color),)
+                mouse_area(text(star_label).size(12).color(star_color))
                     .on_press(library::Message::ToggleFavorite(doc.id.clone())),
             ]
-            .spacing(6)
+            .spacing(8)
             .align_y(iced::Alignment::Center),
         ]
-        .spacing(4)
+        .spacing(6)
         .padding(Padding::new(10.0)),
     ]
     .spacing(0)
-    .width(180);
+    .width(Length::Fill);
 
-    mouse_area(container(card_content).style(common::card_style()))
-        .on_press(library::Message::OpenDocument(doc.id.clone()))
-        .into()
+    mouse_area(
+        container(card_content)
+            .width(Length::Fill)
+            .style(common::card_style()),
+    )
+    .on_press(library::Message::OpenDocument(doc.id.clone()))
+    .into()
 }
