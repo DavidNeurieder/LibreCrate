@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::Navigation;
+use crate::theme::tokens;
 use crate::vault::Vault;
 use crate::widgets::common;
 use vault_native::db::queries::DocumentRow;
@@ -27,6 +28,8 @@ const MEASURE_WIDTH: i32 = 8;
 const MEASURE_LIMIT: usize = 600;
 const SCROLL_ID: &str = "viewer-scroll";
 const SEARCH_INPUT_ID: &str = "viewer-search";
+const THUMBNAIL_WIDTH: i32 = 96;
+const THUMBNAIL_LIMIT: usize = 200;
 
 #[derive(Debug, Clone)]
 pub struct RenderedPage {
@@ -96,6 +99,8 @@ pub enum Message {
     FitPage,
     OutlineLoaded(Result<Vec<PdfOutlineEntry>, String>),
     JumpToOutlinePage(usize),
+    ToggleThumbnails,
+    ThumbnailsRendered(Vec<(usize, Vec<u8>)>),
     FocusSearch,
     ToggleFullscreen,
 }
@@ -132,6 +137,9 @@ pub struct State {
     search_status: Option<String>,
     outline: Vec<PdfOutlineEntry>,
     outline_open: bool,
+    thumbnail_pages: HashMap<usize, image::Handle>,
+    thumbnails_open: bool,
+    thumbnails_loading: bool,
     window_width: f32,
     window_height: f32,
 }
@@ -207,6 +215,16 @@ fn render_page(handle: &PdfHandle, index: usize, width: i32) -> Result<RenderedP
         width: w.max(0) as u32,
         height: h.max(0) as u32,
     })
+}
+
+fn render_thumbnail_batch(handle: &PdfHandle, count: usize) -> Vec<(usize, Vec<u8>)> {
+    (0..count)
+        .filter_map(|index| {
+            render_page(handle, index, THUMBNAIL_WIDTH)
+                .ok()
+                .map(|rendered| (index, rendered.data))
+        })
+        .collect()
 }
 
 fn measure_heights(handle: &PdfHandle, count: usize, width: i32) -> Result<Vec<f32>, String> {
@@ -324,6 +342,9 @@ impl State {
             search_status: None,
             outline: Vec::new(),
             outline_open: false,
+            thumbnail_pages: HashMap::new(),
+            thumbnails_open: false,
+            thumbnails_loading: false,
             window_width: 0.0,
             window_height: 0.0,
         }
@@ -647,6 +668,33 @@ impl State {
             Message::OutlineLoaded(Err(e)) => {
                 tracing::warn!("Could not load document outline: {e}");
                 self.outline_open = false;
+                Task::none()
+            }
+            Message::ToggleThumbnails => {
+                self.thumbnails_open = !self.thumbnails_open;
+                if !self.thumbnails_open || !self.thumbnail_pages.is_empty() {
+                    return Task::none();
+                }
+                let Some(handle) = self.handle.clone() else {
+                    return Task::none();
+                };
+                self.thumbnails_loading = true;
+                let count = self.page_count.min(THUMBNAIL_LIMIT);
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || render_thumbnail_batch(&handle, count))
+                            .await
+                            .unwrap_or_default()
+                    },
+                    |rendered| crate::app::Message::Viewer(Message::ThumbnailsRendered(rendered)),
+                )
+            }
+            Message::ThumbnailsRendered(rendered) => {
+                self.thumbnails_loading = false;
+                for (index, data) in rendered {
+                    self.thumbnail_pages
+                        .insert(index, image::Handle::from_bytes(data));
+                }
                 Task::none()
             }
             Message::JumpToOutlinePage(page) => {
@@ -1077,6 +1125,7 @@ impl State {
                     .on_press_maybe(has_results.then_some(Message::SearchNext)),
             )
             .push(common::subtle_button("Contents").on_press(Message::ToggleOutline))
+            .push(common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails))
             .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
             .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
             .spacing(8)
@@ -1121,6 +1170,9 @@ impl State {
         if self.outline_open {
             content_row = content_row.push(self.outline_panel());
         }
+        if self.thumbnails_open {
+            content_row = content_row.push(self.thumbnail_panel());
+        }
         content_row = content_row.push(
             container(scroll)
                 .width(Length::Fill)
@@ -1139,6 +1191,57 @@ impl State {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+    }
+
+    fn thumbnail_panel(&self) -> Element<'_, Message> {
+        let mut list = Column::new().spacing(6).padding(10);
+        if self.thumbnails_loading {
+            list = list.push(text("Rendering thumbnails…").size(11));
+        }
+        for index in 0..self.page_count.min(THUMBNAIL_LIMIT) {
+            let current = index == self.current_page;
+            let content: Element<'_, Message> = match self.thumbnail_pages.get(&index) {
+                Some(handle) => image::Image::new(handle.clone())
+                    .width(Length::Fixed(100.0))
+                    .into(),
+                None => container(text(format!("{}", index + 1)).size(11))
+                    .width(Length::Fixed(100.0))
+                    .height(Length::Fixed(130.0))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .style(common::card_style())
+                    .into(),
+            };
+            list = list.push(
+                button(
+                    column![content, text(format!("{}", index + 1)).size(10)]
+                        .spacing(2)
+                        .align_x(iced::Alignment::Center),
+                )
+                .padding(2)
+                .style(move |theme: &iced::Theme, _status| button::Style {
+                    background: None,
+                    text_color: tokens(theme).text_muted,
+                    border: iced::Border {
+                        color: if current {
+                            tokens(theme).accent
+                        } else {
+                            iced::Color::TRANSPARENT
+                        },
+                        width: 2.0,
+                        radius: crate::theme::radius::SM.into(),
+                    },
+                    ..Default::default()
+                })
+                .on_press(Message::JumpToOutlinePage(index)),
+            );
+        }
+
+        container(scrollable(list))
+            .width(Length::Fixed(140.0))
+            .height(Length::Fill)
+            .style(common::sidebar_style())
+            .into()
     }
 
     fn outline_panel(&self) -> Element<'_, Message> {

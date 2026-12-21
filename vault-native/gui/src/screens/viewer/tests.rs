@@ -958,3 +958,22 @@ fn test_fit_width_and_fit_page_set_zoom() {
     assert!(state.zoom <= expected_width + 0.01);
     assert!(state.zoom > 0.0);
 }
+
+#[test]
+fn test_thumbnail_batch_renders_and_inserts() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+
+    let _ = state.update(Message::ToggleThumbnails);
+    assert!(state.thumbnails_open);
+
+    let handle = state.handle.clone().unwrap();
+    let rendered = render_thumbnail_batch(&handle, 3);
+    assert_eq!(rendered.len(), 3);
+    assert!(rendered.iter().all(|(_, data)| !data.is_empty()));
+
+    let _ = state.update(Message::ThumbnailsRendered(rendered));
+    assert_eq!(state.thumbnail_pages.len(), 3);
+    assert!(!state.thumbnails_loading);
+}
