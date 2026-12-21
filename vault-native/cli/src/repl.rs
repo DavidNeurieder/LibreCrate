@@ -230,18 +230,50 @@ fn dispatch(session: &mut Session, line: &str) -> Result<()> {
             println!("{}", commands::help::HELP_TEXT);
         }
         "list" | "ls" => {
-            commands::list::run(session, commands::list::ListArgs)?;
+            let mut list = commands::list::ListArgs::default();
+            let mut index = 1;
+            while index < args.len() {
+                match args[index].as_str() {
+                    "--type" => {
+                        index += 1;
+                        list.file_type = args.get(index).cloned();
+                    }
+                    "--favorite" => list.favorite = true,
+                    "--untagged" => list.untagged = true,
+                    "--since" => {
+                        index += 1;
+                        list.since = args.get(index).cloned();
+                    }
+                    "--collection" => {
+                        index += 1;
+                        list.collection = args.get(index).cloned();
+                    }
+                    "--tag" => {
+                        index += 1;
+                        list.tag = args.get(index).cloned();
+                    }
+                    "--limit" => {
+                        index += 1;
+                        list.limit = args.get(index).and_then(|value| value.parse().ok());
+                    }
+                    other => eprintln!("Unknown list option: {other}"),
+                }
+                index += 1;
+            }
+            commands::list::run(session, list)?;
         }
         "import" | "add" => {
             let mut files = Vec::new();
             let mut recursive = false;
             let mut dry_run = false;
             let mut file_type = None;
+            let mut progress = false;
             let mut index = 1;
             while index < args.len() {
                 match args[index].as_str() {
                     "-r" | "--recursive" => recursive = true,
                     "--dry-run" => dry_run = true,
+                    "--progress" => progress = true,
                     "--type" => {
                         index += 1;
                         file_type = args.get(index).cloned();
@@ -260,6 +292,7 @@ fn dispatch(session: &mut Session, line: &str) -> Result<()> {
                     recursive,
                     file_type,
                     dry_run,
+                    progress,
                 },
             )?;
         }
@@ -270,10 +303,31 @@ fn dispatch(session: &mut Session, line: &str) -> Result<()> {
             commands::open::run(session, commands::open::OpenArgs { name: name.clone() })?;
         }
         "delete" | "rm" => {
-            let name = args
-                .get(1)
-                .ok_or_else(|| anyhow::anyhow!("usage: delete <name|id>"))?;
-            commands::delete::run(session, commands::delete::DeleteArgs { name: name.clone() })?;
+            let mut delete = commands::delete::DeleteArgs {
+                names: Vec::new(),
+                older_than: None,
+                file_type: None,
+                dry_run: false,
+                yes: false,
+            };
+            let mut index = 1;
+            while index < args.len() {
+                match args[index].as_str() {
+                    "--older-than" => {
+                        index += 1;
+                        delete.older_than = args.get(index).cloned();
+                    }
+                    "--type" => {
+                        index += 1;
+                        delete.file_type = args.get(index).cloned();
+                    }
+                    "--dry-run" => delete.dry_run = true,
+                    "--yes" | "-y" => delete.yes = true,
+                    other => delete.names.push(other.to_string()),
+                }
+                index += 1;
+            }
+            commands::delete::run(session, delete)?;
         }
         "search" | "find" => {
             let mut search = commands::search::SearchArgs {

@@ -143,6 +143,8 @@ struct ListOneShot {
     dir: PathBuf,
     #[command(flatten)]
     password: PasswordArgs,
+    #[command(flatten)]
+    list: commands::list::ListArgs,
 }
 
 #[derive(clap::Args)]
@@ -158,7 +160,8 @@ struct DeleteOneShot {
     dir: PathBuf,
     #[command(flatten)]
     password: PasswordArgs,
-    name: String,
+    #[command(flatten)]
+    delete: commands::delete::DeleteArgs,
 }
 
 #[derive(clap::Args)]
@@ -321,7 +324,7 @@ fn run() -> anyhow::Result<()> {
         }
         Commands::List(args) => {
             let session = open_session(args.dir, args.password, output)?;
-            commands::list::run(&session, commands::list::ListArgs)
+            commands::list::run(&session, args.list)
         }
         Commands::Open(args) => {
             let session = open_session(args.dir, args.password, output)?;
@@ -329,7 +332,7 @@ fn run() -> anyhow::Result<()> {
         }
         Commands::Delete(args) => {
             let session = open_session(args.dir, args.password, output)?;
-            commands::delete::run(&session, commands::delete::DeleteArgs { name: args.name })
+            commands::delete::run(&session, args.delete)
         }
         Commands::Search(args) => {
             let session = open_session(args.dir, args.password, output)?;

@@ -76,18 +76,17 @@ pub fn run(session: &Session, args: SearchArgs) -> anyhow::Result<()> {
     let mut hits = vault_native::db::fts::search_library_hits(&conn, &args.query, 1000)?;
     hits.retain(|hit| doc_map.contains_key(&hit.document_id));
 
-    if let Some(extension) = &args.file_type {
-        let extension = extension.trim_start_matches('.').to_lowercase();
+    if let Some(file_type) = &args.file_type {
         hits.retain(|hit| {
             doc_map
                 .get(&hit.document_id)
-                .map(|doc| doc.mime_type.to_lowercase().contains(&extension))
+                .map(|doc| util::matches_type(&doc.mime_type, file_type))
                 .unwrap_or(false)
         });
     }
 
     if let Some(since) = &args.since {
-        let cutoff = now_seconds() - parse_since(since)?;
+        let cutoff = now_millis() - util::parse_duration(since)? * 1000;
         hits.retain(|hit| {
             doc_map
                 .get(&hit.document_id)
@@ -153,46 +152,9 @@ pub fn run(session: &Session, args: SearchArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn now_seconds() -> i64 {
+fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs() as i64
-}
-
-/// Parse a duration like `7d`, `24h`, `30m` or `2w` into seconds.
-fn parse_since(value: &str) -> anyhow::Result<i64> {
-    let value = value.trim();
-    if value.len() < 2 {
-        anyhow::bail!("invalid --since value '{value}' (use e.g. 7d, 24h, 30m)");
-    }
-    let (number, unit) = value.split_at(value.len() - 1);
-    let amount: i64 = number
-        .trim()
-        .parse()
-        .map_err(|_| anyhow::anyhow!("invalid --since value '{value}' (use e.g. 7d, 24h, 30m)"))?;
-    let seconds = match unit.to_lowercase().as_str() {
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86400,
-        "w" => 604800,
-        _ => anyhow::bail!("invalid --since unit in '{value}' (use m, h, d or w)"),
-    };
-    Ok(amount * seconds)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_since_durations() {
-        assert_eq!(parse_since("30m").unwrap(), 1800);
-        assert_eq!(parse_since("24h").unwrap(), 86400);
-        assert_eq!(parse_since("7d").unwrap(), 7 * 86400);
-        assert_eq!(parse_since("2w").unwrap(), 14 * 86400);
-        assert!(parse_since("7").is_err());
-        assert!(parse_since("7y").is_err());
-        assert!(parse_since("xd").is_err());
-    }
+        .as_millis() as i64
 }

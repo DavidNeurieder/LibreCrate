@@ -1060,3 +1060,40 @@ fn test_configured_default_format_is_used() {
         "expected JSON, got: {text}"
     );
 }
+
+#[test]
+fn test_list_filters_and_batch_delete() {
+    let d = v();
+    init(d.path(), "pw");
+    let src = sample(&[("old.txt", "old"), ("new.txt", "new"), ("pic.png", "image")]);
+    for name in ["old.txt", "new.txt", "pic.png"] {
+        imp(d.path(), "pw", &src.path().join(name));
+    }
+    let dir = d.path().to_str().unwrap();
+
+    let (ok, out, e) = cmd(&["list", dir, "-p", "pw", "--type", "txt"]);
+    assert!(ok, "{e}");
+    assert!(out.contains("Documents (2):"), "{out}");
+
+    let (ok, _, _) = cmd(&["favorite", dir, "-p", "pw", "new.txt"]);
+    assert!(ok);
+    let (ok, out, _) = cmd(&["list", dir, "-p", "pw", "--favorite"]);
+    assert!(ok);
+    assert!(out.contains("new.txt"), "{out}");
+    assert!(!out.contains("old.txt"), "{out}");
+
+    let (ok, out, _) = cmd(&["list", dir, "-p", "pw", "--untagged"]);
+    assert!(ok);
+    assert!(out.contains("Documents (3):"), "{out}");
+
+    let (ok, out, e) = cmd(&["delete", dir, "-p", "pw", "--older-than", "0m", "--dry-run"]);
+    assert!(ok, "{e}");
+    assert!(out.contains("Dry run: 3 document(s)"), "{out}");
+
+    let (ok, _, _) = cmd(&["delete", dir, "-p", "pw", "--older-than", "0m"]);
+    assert!(!ok, "bulk delete must require --yes");
+
+    let (ok, out, e) = cmd(&["delete", dir, "-p", "pw", "--older-than", "0m", "--yes"]);
+    assert!(ok, "{e} {out}");
+    assert!(list(d.path(), "pw").contains("No documents"));
+}

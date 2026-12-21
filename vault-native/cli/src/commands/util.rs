@@ -64,8 +64,8 @@ fn walk_dir_recursive(
     Ok(())
 }
 
-/// Resolve a document by name. Tries exact match, then substring match.
-/// Returns error if ambiguous or not found.
+/// Resolve a document by id, exact title or title substring.
+/// Returns an error if ambiguous or not found.
 pub fn resolve_document(
     conn: &rusqlite::Connection,
     name: &str,
@@ -85,7 +85,7 @@ pub fn resolve_document(
             for doc in &matches {
                 eprintln!("  {}  ({})", doc.title, doc.mime_type);
             }
-            anyhow::bail!("Please use a more specific name");
+            anyhow::bail!("Please use a more specific name")
         }
     }
 }
@@ -132,7 +132,25 @@ pub fn resolve_tag(
     }
 }
 
-/// Format a Unix timestamp as a short relative age.
+/// Whether a document MIME type matches a user-supplied type filter.
+pub fn matches_type(mime: &str, wanted: &str) -> bool {
+    let mime = mime.to_lowercase();
+    let wanted = wanted.trim_start_matches('.').to_lowercase();
+    match wanted.as_str() {
+        "pdf" => mime.contains("pdf"),
+        "epub" | "book" => {
+            mime.contains("epub") || mime.contains("mobipocket") || mime.contains("fictionbook")
+        }
+        "cbz" | "cbr" | "comic" => mime.contains("comicbook") || mime.contains("cbr"),
+        "image" | "img" => mime.starts_with("image/"),
+        "note" | "md" | "markdown" => mime.contains("markdown") || mime.contains("text/plain"),
+        "txt" | "text" => mime.starts_with("text/"),
+        "pkpass" | "pass" => mime.contains("pkpass"),
+        other => mime.contains(other),
+    }
+}
+
+/// Format a Unix timestamp (milliseconds) as a short relative age.
 pub fn format_timestamp(ts: i64) -> String {
     if ts <= 0 {
         return "Never".into();
@@ -140,8 +158,8 @@ pub fn format_timestamp(ts: i64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs() as i64;
-    let diff = now - ts;
+        .as_millis() as i64;
+    let diff = (now - ts) / 1000;
     if diff < 0 {
         return "Just now".into();
     }
@@ -155,5 +173,52 @@ pub fn format_timestamp(ts: i64) -> String {
         format!("{}d ago", diff / 86400)
     } else {
         format!("{}w ago", diff / 604800)
+    }
+}
+
+/// Parse a duration like `7d`, `24h`, `30m` or `2w` into seconds.
+pub fn parse_duration(value: &str) -> anyhow::Result<i64> {
+    let value = value.trim();
+    if value.len() < 2 {
+        anyhow::bail!("invalid duration '{value}' (use e.g. 7d, 24h, 30m)");
+    }
+    let (number, unit) = value.split_at(value.len() - 1);
+    let amount: i64 = number
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("invalid duration '{value}' (use e.g. 7d, 24h, 30m)"))?;
+    let seconds = match unit.to_lowercase().as_str() {
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        "w" => 604800,
+        _ => anyhow::bail!("invalid duration unit in '{value}' (use m, h, d or w)"),
+    };
+    Ok(amount * seconds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_document_types() {
+        assert!(matches_type("text/plain", "txt"));
+        assert!(matches_type("text/markdown", "note"));
+        assert!(matches_type("application/pdf", "pdf"));
+        assert!(matches_type("application/epub+zip", "epub"));
+        assert!(matches_type("image/png", "image"));
+        assert!(!matches_type("image/png", "pdf"));
+    }
+
+    #[test]
+    fn parses_durations() {
+        assert_eq!(parse_duration("30m").unwrap(), 1800);
+        assert_eq!(parse_duration("24h").unwrap(), 86400);
+        assert_eq!(parse_duration("7d").unwrap(), 7 * 86400);
+        assert_eq!(parse_duration("2w").unwrap(), 14 * 86400);
+        assert!(parse_duration("7").is_err());
+        assert!(parse_duration("7y").is_err());
+        assert!(parse_duration("xd").is_err());
     }
 }

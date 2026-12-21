@@ -193,8 +193,8 @@ pub fn format_relative_timestamp(ts: i64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs() as i64;
-    let diff = now - ts;
+        .as_millis() as i64;
+    let diff = (now - ts) / 1000;
     if diff < 0 {
         return "Just now".into();
     }

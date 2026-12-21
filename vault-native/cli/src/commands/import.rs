@@ -18,6 +18,9 @@ pub struct ImportArgs {
     /// Show what would be imported without writing anything
     #[arg(long)]
     pub dry_run: bool,
+    /// Print per-file progress to stderr
+    #[arg(long)]
+    pub progress: bool,
 }
 
 pub fn run(session: &Session, args: ImportArgs) -> anyhow::Result<()> {
@@ -40,7 +43,10 @@ pub fn run(session: &Session, args: ImportArgs) -> anyhow::Result<()> {
     let mut imported = 0u32;
     let mut errors: Vec<String> = Vec::new();
 
-    for path in &files {
+    for (index, path) in files.iter().enumerate() {
+        if args.progress {
+            eprintln!("[{}/{}] {}", index + 1, files.len(), path.display());
+        }
         match import_one(&conn, &session.vault_dir, &session.master_key, path) {
             Ok(_) => imported += 1,
             Err(e) => errors.push(format!("{}: {}", path.display(), e)),
@@ -129,6 +135,7 @@ mod tests {
             recursive,
             file_type: None,
             dry_run: false,
+            progress: false,
         }
     }
 

@@ -1,13 +1,69 @@
 use clap::Args;
+use std::collections::HashSet;
 
+use crate::commands::util;
 use crate::session::Session;
 
-#[derive(Args)]
-pub struct ListArgs;
+#[derive(Args, Default)]
+pub struct ListArgs {
+    /// Only documents of this type (pdf, epub, image, note, ...)
+    #[arg(long = "type")]
+    pub file_type: Option<String>,
+    /// Only favorites
+    #[arg(long)]
+    pub favorite: bool,
+    /// Only documents without tags
+    #[arg(long)]
+    pub untagged: bool,
+    /// Only documents imported within this period (e.g. 7d)
+    #[arg(long)]
+    pub since: Option<String>,
+    /// Only documents in this collection (name or id)
+    #[arg(long)]
+    pub collection: Option<String>,
+    /// Only documents with this tag (name or id)
+    #[arg(long)]
+    pub tag: Option<String>,
+    /// Maximum number of documents
+    #[arg(long)]
+    pub limit: Option<usize>,
+}
 
-pub fn run(session: &Session, _args: ListArgs) -> anyhow::Result<()> {
+pub fn run(session: &Session, args: ListArgs) -> anyhow::Result<()> {
     let conn = session.open_db()?;
-    let docs = vault_native::db::queries::list_documents(&conn)?;
+
+    let collection_id = match &args.collection {
+        Some(name) => Some(util::resolve_collection(&conn, name)?.id),
+        None => None,
+    };
+    let tag_id = match &args.tag {
+        Some(name) => Some(util::resolve_tag(&conn, name)?.id),
+        None => None,
+    };
+
+    let mut docs = vault_native::db::queries::list_documents_filtered(
+        &conn,
+        100_000,
+        0,
+        collection_id.as_deref(),
+        args.favorite,
+        tag_id.as_deref(),
+    )?;
+
+    if let Some(file_type) = &args.file_type {
+        docs.retain(|doc| util::matches_type(&doc.mime_type, file_type));
+    }
+    if let Some(since) = &args.since {
+        let cutoff = now_millis() - util::parse_duration(since)? * 1000;
+        docs.retain(|doc| doc.imported_at >= cutoff);
+    }
+    if args.untagged {
+        let tagged = tagged_ids(&conn)?;
+        docs.retain(|doc| !tagged.contains(&doc.id));
+    }
+    if let Some(limit) = args.limit {
+        docs.truncate(limit);
+    }
 
     if session.output.json() {
         let total = docs.len();
@@ -46,6 +102,19 @@ pub fn run(session: &Session, _args: ListArgs) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn tagged_ids(conn: &rusqlite::Connection) -> anyhow::Result<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT document_id FROM document_tags")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.filter_map(Result::ok).collect())
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
 }
 
 fn human_size(bytes: u64) -> String {
