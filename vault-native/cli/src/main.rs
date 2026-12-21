@@ -1,6 +1,7 @@
 use clap::{CommandFactory, Parser, Subcommand};
 
 mod commands;
+mod config;
 mod error;
 mod output;
 mod repl;
@@ -8,6 +9,7 @@ mod session;
 
 use std::path::PathBuf;
 
+use config::CliConfig;
 use output::{Output, OutputFormat};
 use session::Session;
 
@@ -15,8 +17,8 @@ use session::Session;
 #[command(name = "librecrate", version, about = "LibreCrate CLI")]
 struct Cli {
     /// Output format
-    #[arg(long = "format", global = true, value_enum, default_value_t = OutputFormat::Table)]
-    output_format: OutputFormat,
+    #[arg(long = "format", global = true, value_enum)]
+    output_format: Option<OutputFormat>,
     /// Disable colored output
     #[arg(long, global = true)]
     no_color: bool,
@@ -80,8 +82,32 @@ enum Commands {
     Export(ExportOneShot),
     /// Show a document's metadata and extracted text
     Preview(PreviewOneShot),
+    /// Check a vault's health
+    Doctor(DoctorOneShot),
+    /// Generate shell completions
+    Completions {
+        /// Shell to generate completions for
+        shell: clap_complete::Shell,
+    },
+    /// Read or write CLI preferences
+    Config {
+        #[command(subcommand)]
+        command: ConfigCmd,
+    },
     /// Start interactive REPL
     Repl(ReplArgs),
+}
+
+#[derive(Subcommand)]
+enum ConfigCmd {
+    /// List all settings
+    List,
+    /// Print one setting
+    Get { key: String },
+    /// Change a setting (vault_dir, format, auto_lock_minutes)
+    Set { key: String, value: String },
+    /// Print the config file path
+    Path,
 }
 
 #[derive(clap::Args)]
@@ -223,17 +249,11 @@ struct PreviewOneShot {
     name: String,
 }
 
-fn prompt_password() -> anyhow::Result<String> {
-    use std::io::{self, IsTerminal, Write};
-    eprint!("Password: ");
-    io::stderr().flush()?;
-    if io::stdin().is_terminal() {
-        Ok(rpassword::prompt_password("")?)
-    } else {
-        let mut buf = String::new();
-        io::stdin().read_line(&mut buf)?;
-        Ok(buf.trim_end().to_string())
-    }
+#[derive(clap::Args)]
+struct DoctorOneShot {
+    dir: PathBuf,
+    #[command(flatten)]
+    password: PasswordArgs,
 }
 
 fn resolve_password(args: PasswordArgs) -> anyhow::Result<String> {
@@ -255,7 +275,7 @@ fn resolve_password(args: PasswordArgs) -> anyhow::Result<String> {
         std::io::stdin().read_to_string(&mut buf)?;
         return Ok(buf.trim_end_matches(['\n', '\r']).to_string());
     }
-    prompt_password()
+    session::prompt_password()
 }
 
 fn open_session(dir: PathBuf, password: PasswordArgs, output: Output) -> anyhow::Result<Session> {
@@ -272,7 +292,14 @@ fn main() {
 
 fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let output = Output::new(cli.output_format, cli.no_color, cli.quiet);
+    let cli_config = CliConfig::load();
+    let output = Output::new(
+        cli.output_format
+            .or_else(|| cli_config.output_format())
+            .unwrap_or(OutputFormat::Table),
+        cli.no_color,
+        cli.quiet,
+    );
     let Some(command) = cli.command else {
         Cli::command().print_help()?;
         println!();
@@ -373,12 +400,45 @@ fn run() -> anyhow::Result<()> {
                 commands::document::PreviewArgs { name: args.name },
             )
         }
+        Commands::Doctor(args) => {
+            let session = open_session(args.dir, args.password, output)?;
+            commands::doctor::run(&session)
+        }
+        Commands::Completions { shell } => {
+            let mut command = Cli::command();
+            clap_complete::generate(shell, &mut command, "librecrate", &mut std::io::stdout());
+            Ok(())
+        }
+        Commands::Config { command } => match command {
+            ConfigCmd::List => {
+                for (key, value) in cli_config.entries() {
+                    println!("{key} = {value}");
+                }
+                Ok(())
+            }
+            ConfigCmd::Get { key } => {
+                match cli_config.get(&key) {
+                    Some(value) => println!("{value}"),
+                    None => println!("(unset)"),
+                }
+                Ok(())
+            }
+            ConfigCmd::Set { key, value } => {
+                let mut config = CliConfig::load();
+                config.set(&key, &value)
+            }
+            ConfigCmd::Path => {
+                println!("{}", CliConfig::path().display());
+                Ok(())
+            }
+        },
         Commands::Repl(args) => {
             let dir = args
                 .dir
+                .or_else(|| cli_config.vault_dir())
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             let password = resolve_password(args.password)?;
-            repl::run(dir, &password, output)
+            repl::run(dir, &password, output, cli_config.auto_lock_minutes())
         }
     }
 }

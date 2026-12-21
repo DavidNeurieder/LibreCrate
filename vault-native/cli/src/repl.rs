@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "status",
     "history",
     "clear",
+    "lock",
     "output",
     "quit",
     "exit",
@@ -118,7 +119,12 @@ fn is_sensitive(line: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn run(vault_dir: PathBuf, password: &str, output: Output) -> Result<()> {
+pub fn run(
+    vault_dir: PathBuf,
+    password: &str,
+    output: Output,
+    auto_lock_minutes: u64,
+) -> Result<()> {
     let mut session = Session::open(vault_dir, password, output)?;
 
     println!(
@@ -143,8 +149,17 @@ pub fn run(vault_dir: PathBuf, password: &str, output: Output) -> Result<()> {
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| session.vault_dir.display().to_string());
     let prompt = format!("librecrate {vault_label} ❯ ");
+    let mut last_activity = std::time::Instant::now();
 
     loop {
+        if auto_lock_minutes > 0
+            && last_activity.elapsed() >= std::time::Duration::from_secs(auto_lock_minutes * 60)
+        {
+            println!("Session locked after inactivity.");
+            session = unlock(&session)?;
+            last_activity = std::time::Instant::now();
+        }
+
         match rl.readline(&prompt) {
             Ok(line) => {
                 let line = line.trim().to_string();
@@ -166,6 +181,12 @@ pub fn run(vault_dir: PathBuf, password: &str, output: Output) -> Result<()> {
                         let _ = std::io::stdout().flush();
                         continue;
                     }
+                    "lock" => {
+                        println!("Session locked.");
+                        session = unlock(&session)?;
+                        last_activity = std::time::Instant::now();
+                        continue;
+                    }
                     _ => {}
                 }
 
@@ -173,6 +194,7 @@ pub fn run(vault_dir: PathBuf, password: &str, output: Output) -> Result<()> {
                     let _ = rl.add_history_entry(&line);
                 }
 
+                last_activity = std::time::Instant::now();
                 match dispatch(&mut session, &line) {
                     Ok(()) => {}
                     Err(error) => eprintln!("Error: {error:#}"),
@@ -189,6 +211,12 @@ pub fn run(vault_dir: PathBuf, password: &str, output: Output) -> Result<()> {
 
     let _ = rl.save_history(&history);
     Ok(())
+}
+
+/// Re-derive the session key after a lock.
+fn unlock(session: &Session) -> Result<Session> {
+    let password = crate::session::prompt_password()?;
+    Session::open(session.vault_dir.clone(), &password, session.output)
 }
 
 fn dispatch(session: &mut Session, line: &str) -> Result<()> {

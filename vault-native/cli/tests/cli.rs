@@ -971,3 +971,92 @@ fn test_password_file_and_exit_codes() {
     assert_eq!(code(&["list", "/nonexistent-vault", "-p", "pw"]), Some(3));
     assert_eq!(code(&["info", dir, "-p", "pw", "missing"]), Some(5));
 }
+
+#[test]
+fn test_doctor_reports_healthy_vault() {
+    let d = v();
+    init(d.path(), "pw");
+    let (ok, out, e) = cmd(&["doctor", d.path().to_str().unwrap(), "-p", "pw"]);
+    assert!(ok, "{e}\n{out}");
+    assert!(out.contains("All checks passed"), "{out}");
+}
+
+#[test]
+fn test_doctor_detects_missing_document_file() {
+    let d = v();
+    init(d.path(), "pw");
+    let src = sample(&[("a.txt", "content")]);
+    imp(d.path(), "pw", &src.path().join("a.txt"));
+
+    let files = d.path().join("files");
+    for entry in std::fs::read_dir(&files).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.to_string_lossy().ends_with(".thumb") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    let (ok, out, _) = cmd(&["doctor", d.path().to_str().unwrap(), "-p", "pw"]);
+    assert!(!ok);
+    assert!(out.contains("document file(s) missing"), "{out}");
+}
+
+#[test]
+fn test_completions_generate() {
+    let (ok, out, e) = cmd(&["completions", "bash"]);
+    assert!(ok, "{e}");
+    assert!(out.contains("librecrate"), "{out}");
+}
+
+#[test]
+fn test_config_roundtrip_with_xdg_home() {
+    let d = v();
+    let config_home = d.path().join("config");
+    let run = |args: &[&str]| {
+        std::process::Command::new(bin())
+            .env("XDG_CONFIG_HOME", &config_home)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let out = run(&["config", "set", "format", "json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let out = run(&["config", "get", "format"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "json");
+
+    let out = run(&["config", "path"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("cli.toml"));
+}
+
+#[test]
+fn test_configured_default_format_is_used() {
+    let d = v();
+    init(d.path(), "pw");
+    let config_home = d.path().join("config");
+    let dir = d.path().to_str().unwrap();
+
+    let set = std::process::Command::new(bin())
+        .env("XDG_CONFIG_HOME", &config_home)
+        .args(["config", "set", "format", "json"])
+        .output()
+        .unwrap();
+    assert!(set.status.success());
+
+    let out = std::process::Command::new(bin())
+        .env("XDG_CONFIG_HOME", &config_home)
+        .args(["list", dir, "-p", "pw"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.trim_start().starts_with('{'),
+        "expected JSON, got: {text}"
+    );
+}

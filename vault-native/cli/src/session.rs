@@ -52,3 +52,17 @@ impl Session {
         self.vault_dir.join("databases").join("librecrate.db")
     }
 }
+
+/// Prompt for a password, masking input on a terminal.
+pub fn prompt_password() -> anyhow::Result<String> {
+    use std::io::{self, IsTerminal, Write};
+    eprint!("Password: ");
+    io::stderr().flush()?;
+    if io::stdin().is_terminal() {
+        Ok(rpassword::prompt_password("")?)
+    } else {
+        let mut buf = String::new();
+        io::stdin().read_line(&mut buf)?;
+        Ok(buf.trim_end().to_string())
+    }
+}

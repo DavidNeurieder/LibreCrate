@@ -19,6 +19,7 @@ Commands:
   status                         Show vault information
   history                        Show command history
   clear                          Clear the screen
+  lock                           Lock and re-unlock the session
   output <table|json>            Change output format
   help                           Show this help
   quit | exit                    Exit";

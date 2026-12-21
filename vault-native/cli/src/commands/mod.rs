@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod collection;
 pub mod delete;
+pub mod doctor;
 pub mod document;
 pub mod help;
 pub mod import;

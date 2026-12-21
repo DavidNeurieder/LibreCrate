@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 vault-native = { path = "../core" }
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 anyhow = "1"
 uuid = { version = "1", features = ["v4"] }
 mime_guess = "2"
