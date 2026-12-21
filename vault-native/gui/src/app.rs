@@ -363,6 +363,10 @@ pub fn subscription(state: &App) -> Subscription<Message> {
     let mut subs: Vec<Subscription<Message>> = Vec::new();
     subs.push(iced::event::listen_with(drop_event_handler));
 
+    if matches!(&state.screen, Screen::Library(_)) {
+        subs.push(iced::event::listen_with(library_keyboard_handler));
+    }
+
     if matches!(&state.screen, Screen::Viewer(_)) {
         subs.push(iced::event::listen_with(viewer_keyboard_handler));
         subs.push(iced::window::resize_events().map(|(_id, size)| {
@@ -406,6 +410,35 @@ fn drop_event_handler(
             Some(Message::FileDropped(path))
         }
         _ => None,
+    }
+}
+
+fn library_keyboard_handler(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) = event
+    else {
+        return None;
+    };
+
+    use iced::keyboard::{key, Key};
+
+    if modifiers.control() {
+        match key.as_ref() {
+            Key::Character(c) if c.eq_ignore_ascii_case("i") => {
+                Some(Message::Library(screens::library::Message::Import))
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                Some(Message::Library(screens::library::Message::FocusSearch))
+            }
+            _ => None,
+        }
+    } else if matches!(key.as_ref(), Key::Named(key::Named::Escape)) {
+        Some(Message::Library(screens::library::Message::Escape))
+    } else {
+        None
     }
 }
 
@@ -699,6 +732,38 @@ mod tests {
         ];
         assert_eq!(pending_open_from_args(args.into_iter()), Some(file.clone()));
         assert_eq!(pending_open_from_args(std::iter::empty()), None);
+    }
+
+    #[test]
+    fn library_shortcuts_map_to_messages() {
+        use iced::keyboard::{key, Modifiers};
+
+        let ctrl_i = key_event(
+            key::Key::Character("i".into()),
+            key::Code::KeyI,
+            Modifiers::CTRL,
+        );
+        assert!(matches!(
+            library_keyboard_handler(ctrl_i, iced::event::Status::Ignored, wid()),
+            Some(Message::Library(screens::library::Message::Import))
+        ));
+        let ctrl_f = key_event(
+            key::Key::Character("f".into()),
+            key::Code::KeyF,
+            Modifiers::CTRL,
+        );
+        assert!(matches!(
+            library_keyboard_handler(ctrl_f, iced::event::Status::Ignored, wid()),
+            Some(Message::Library(screens::library::Message::FocusSearch))
+        ));
+        assert!(matches!(
+            library_keyboard_handler(
+                named(key::Named::Escape),
+                iced::event::Status::Ignored,
+                wid()
+            ),
+            Some(Message::Library(screens::library::Message::Escape))
+        ));
     }
 
     #[test]

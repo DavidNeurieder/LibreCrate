@@ -559,3 +559,25 @@ fn test_delete_can_be_undone_before_commit() {
     let _ = state.update(Message::CommitDelete(token));
     assert_eq!(state.documents.len(), 2);
 }
+
+#[test]
+fn test_escape_clears_state_progressively() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.search_query = "rust".into();
+    state.search_results = Some(Vec::new());
+
+    let _ = state.update(Message::Escape);
+    assert!(state.search_query.is_empty());
+    assert!(state.search_results.is_none());
+
+    state.context_menu_id = Some("a".into());
+    let _ = state.update(Message::Escape);
+    assert!(state.context_menu_id.is_none());
+
+    state.selection_mode = true;
+    state.selected.insert("a".into());
+    let _ = state.update(Message::Escape);
+    assert!(!state.selection_mode);
+    assert!(state.selected.is_empty());
+}

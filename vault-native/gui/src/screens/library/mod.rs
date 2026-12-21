@@ -198,6 +198,8 @@ impl std::fmt::Display for TagOption {
     }
 }
 
+const SEARCH_INPUT_ID: &str = "library-search";
+
 /// How long a deletion can be undone before it is committed to the vault.
 const DELETE_UNDO_SECONDS: u64 = 8;
 
@@ -222,6 +224,8 @@ pub enum Message {
     SearchChanged(String),
     Search,
     ClearSearch,
+    FocusSearch,
+    Escape,
     SortChanged(SortOption),
     FilterChanged(TypeFilter),
     FilterSelected(LibraryFilter),
@@ -437,6 +441,28 @@ impl State {
             Message::ClearSearch => {
                 self.search_query.clear();
                 self.search_results = None;
+                Task::none()
+            }
+            Message::FocusSearch => {
+                iced::widget::operation::focus(iced::widget::Id::new(SEARCH_INPUT_ID))
+                    .map(crate::app::Message::Library)
+            }
+            Message::Escape => {
+                if !self.search_query.is_empty() || self.search_results.is_some() {
+                    self.search_query.clear();
+                    self.search_results = None;
+                } else if self.context_menu_id.is_some() {
+                    self.context_menu_id = None;
+                } else if self.pending_delete_id.is_some() || self.pending_delete_selected {
+                    self.pending_delete_id = None;
+                    self.pending_delete_selected = false;
+                } else if self.info_doc_id.is_some() {
+                    self.info_doc_id = None;
+                    self.details_tags.clear();
+                } else if self.selection_mode {
+                    self.selection_mode = false;
+                    self.selected.clear();
+                }
                 Task::none()
             }
             Message::FilterSelected(filter) => {
@@ -943,6 +969,7 @@ impl State {
         let toolbar = common::elevated_bar(
             row![
                 text_input("Search documents...", &self.search_query)
+                    .id(iced::widget::Id::new(SEARCH_INPUT_ID))
                     .on_input(Message::SearchChanged)
                     .on_submit(Message::Search)
                     .width(Length::Fill),
