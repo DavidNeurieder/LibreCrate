@@ -140,6 +140,49 @@ impl std::fmt::Display for TypeFilter {
     }
 }
 
+/// How the document list is laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Grid,
+    List,
+}
+
+impl std::fmt::Display for ViewMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ViewMode::Grid => write!(f, "Grid"),
+            ViewMode::List => write!(f, "List"),
+        }
+    }
+}
+
+/// A collection choice for batch assignment (core types cannot implement
+/// `Display` here, which `pick_list` requires).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionOption {
+    pub id: String,
+    pub name: String,
+}
+
+impl std::fmt::Display for CollectionOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// A tag choice for batch tagging.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagOption {
+    pub id: String,
+    pub name: String,
+}
+
+impl std::fmt::Display for TagOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     SearchChanged(String),
@@ -148,6 +191,15 @@ pub enum Message {
     SortChanged(SortOption),
     FilterChanged(TypeFilter),
     FilterSelected(LibraryFilter),
+    ViewModeChanged(ViewMode),
+    ToggleSelectionMode,
+    ToggleSelected(String),
+    ClearSelection,
+    BatchFavorite,
+    BatchDelete,
+    BatchAssignCollection(CollectionOption),
+    BatchAddTag(TagOption),
+    ConfirmDeleteSelected,
     CollectionsLoaded(Result<Vec<CollectionRow>, String>),
     TagsLoaded(Result<Vec<TagRow>, String>),
     TagDocumentsLoaded(Result<Vec<DocumentRow>, String>),
@@ -186,6 +238,10 @@ pub struct State {
     pub sort_option: SortOption,
     pub type_filter: TypeFilter,
     pub filter: LibraryFilter,
+    pub view_mode: ViewMode,
+    pub selection_mode: bool,
+    pub selected: HashSet<String>,
+    pub pending_delete_selected: bool,
     pub collections: Vec<CollectionRow>,
     pub tags: Vec<TagRow>,
     pub tag_document_ids: Option<HashSet<String>>,
@@ -208,6 +264,10 @@ impl State {
             sort_option: SortOption::RecentlyOpened,
             type_filter: TypeFilter::All,
             filter: LibraryFilter::All,
+            view_mode: ViewMode::Grid,
+            selection_mode: false,
+            selected: HashSet::new(),
+            pending_delete_selected: false,
             collections: Vec::new(),
             tags: Vec::new(),
             tag_document_ids: None,
@@ -347,6 +407,86 @@ impl State {
                 self.details_tags = tags;
                 Task::none()
             }
+            Message::ViewModeChanged(mode) => {
+                self.view_mode = mode;
+                Task::none()
+            }
+            Message::ToggleSelectionMode => {
+                self.selection_mode = !self.selection_mode;
+                if !self.selection_mode {
+                    self.selected.clear();
+                }
+                Task::none()
+            }
+            Message::ToggleSelected(id) => {
+                if !self.selected.remove(&id) {
+                    self.selected.insert(id);
+                }
+                Task::none()
+            }
+            Message::ClearSelection => {
+                self.selected.clear();
+                Task::none()
+            }
+            Message::BatchFavorite => {
+                let ids: Vec<String> = self.selected.iter().cloned().collect();
+                for doc in self.documents.iter_mut().filter(|d| ids.contains(&d.id)) {
+                    doc.is_favorite = true;
+                }
+                let vault = self.vault.clone();
+                std::thread::spawn(move || {
+                    for id in ids {
+                        let _ = vault.set_favorite(&id, true);
+                    }
+                });
+                Task::none()
+            }
+            Message::BatchAssignCollection(option) => {
+                let ids: Vec<String> = self.selected.iter().cloned().collect();
+                for doc in self.documents.iter_mut().filter(|d| ids.contains(&d.id)) {
+                    doc.collection_id = Some(option.id.clone());
+                }
+                let vault = self.vault.clone();
+                let collection_id = option.id;
+                std::thread::spawn(move || {
+                    for id in ids {
+                        let _ = vault.set_collection(&id, Some(collection_id.clone()));
+                    }
+                });
+                Task::none()
+            }
+            Message::BatchAddTag(option) => {
+                let ids: Vec<String> = self.selected.iter().cloned().collect();
+                let vault = self.vault.clone();
+                std::thread::spawn(move || {
+                    for id in ids {
+                        let _ = vault.add_tag(&id, &option.id);
+                    }
+                });
+                self.selected.clear();
+                Task::none()
+            }
+            Message::BatchDelete => {
+                if !self.selected.is_empty() {
+                    self.pending_delete_selected = true;
+                }
+                Task::none()
+            }
+            Message::ConfirmDeleteSelected => {
+                self.pending_delete_selected = false;
+                let ids: Vec<String> = self.selected.drain().collect();
+                self.documents.retain(|d| !ids.contains(&d.id));
+                for id in &ids {
+                    self.thumbnails.remove(id);
+                }
+                let vault = self.vault.clone();
+                std::thread::spawn(move || {
+                    for id in ids {
+                        let _ = vault.delete_document(&id);
+                    }
+                });
+                Task::none()
+            }
             Message::Search => {
                 if self.search_query.is_empty() {
                     self.search_results = None;
@@ -398,6 +538,7 @@ impl State {
             }
             Message::ConfirmDelete(id) => {
                 self.pending_delete_id = None;
+                self.selected.remove(&id);
                 self.documents.retain(|d| d.id != id);
                 self.thumbnails.remove(&id);
                 let vault = self.vault.clone();
@@ -408,6 +549,7 @@ impl State {
             }
             Message::CancelDelete => {
                 self.pending_delete_id = None;
+                self.pending_delete_selected = false;
                 Task::none()
             }
             Message::ShowDocumentInfo(id) => {
@@ -683,6 +825,22 @@ impl State {
                     .on_submit(Message::Search)
                     .width(Length::Fill),
                 clear_search,
+                common::subtle_button(if self.selection_mode {
+                    "Done"
+                } else {
+                    "Select"
+                })
+                .on_press(Message::ToggleSelectionMode),
+                common::chip(
+                    "Grid",
+                    self.view_mode == ViewMode::Grid,
+                    Message::ViewModeChanged(ViewMode::Grid)
+                ),
+                common::chip(
+                    "List",
+                    self.view_mode == ViewMode::List,
+                    Message::ViewModeChanged(ViewMode::List)
+                ),
                 common::subtle_button("+ Import").on_press(Message::Import),
             ]
             .spacing(10)
@@ -759,21 +917,41 @@ impl State {
                 };
                 common::empty_state("No documents", hint)
             } else {
-                let grid =
-                    filtered
-                        .chunks(3)
-                        .fold(Column::new().spacing(12).padding(16), |col, chunk| {
+                let content: Element<'_, Message> = if self.view_mode == ViewMode::List {
+                    let list =
+                        filtered
+                            .iter()
+                            .fold(Column::new().spacing(6).padding(16), |col, doc| {
+                                col.push(document_card::list_row(
+                                    doc,
+                                    self.selection_mode,
+                                    self.selected.contains(&doc.id),
+                                ))
+                            });
+                    scrollable(list).into()
+                } else {
+                    let grid = filtered.chunks(3).fold(
+                        Column::new().spacing(12).padding(16),
+                        |col, chunk| {
                             let mut row = Row::new().spacing(12).width(Length::Fill);
                             for doc in chunk {
                                 let thumb = self.thumbnails.get(&doc.id);
-                                row = row.push(document_card::view(doc, thumb));
+                                row = row.push(document_card::view(
+                                    doc,
+                                    thumb,
+                                    self.selection_mode,
+                                    self.selected.contains(&doc.id),
+                                ));
                             }
                             for _ in chunk.len()..3 {
                                 row = row.push(Space::new().width(Length::Fill));
                             }
                             col.push(row)
-                        });
-                scrollable(grid).into()
+                        },
+                    );
+                    scrollable(grid).into()
+                };
+                content
             }
         };
 
@@ -791,31 +969,73 @@ impl State {
             continuing: self.documents.iter().filter(|d| d.current_page > 0).count(),
         });
 
-        let mut content_area = column![toolbar, filter_bar, body].width(Length::Fill);
+        let collection_options: Vec<CollectionOption> = self
+            .collections
+            .iter()
+            .map(|c| CollectionOption {
+                id: c.id.clone(),
+                name: c.name.clone(),
+            })
+            .collect();
+        let tag_options: Vec<TagOption> = self
+            .tags
+            .iter()
+            .map(|t| TagOption {
+                id: t.id.clone(),
+                name: t.name.clone(),
+            })
+            .collect();
+
+        let mut content_area = column![toolbar, filter_bar];
+        if !self.selected.is_empty() {
+            let batch_bar = common::elevated_bar(
+                row![
+                    text(format!("{} selected", self.selected.len())).size(12),
+                    pick_list(
+                        collection_options,
+                        None::<CollectionOption>,
+                        Message::BatchAssignCollection
+                    )
+                    .placeholder("Move to collection…"),
+                    pick_list(tag_options, None::<TagOption>, Message::BatchAddTag)
+                        .placeholder("Add tag…"),
+                    common::subtle_button("Favorite").on_press(Message::BatchFavorite),
+                    common::subtle_button("Delete").on_press(Message::BatchDelete),
+                    common::subtle_button("Clear").on_press(Message::ClearSelection),
+                ]
+                .spacing(10)
+                .align_y(iced::Alignment::Center)
+                .padding(iced::Padding::new(8.0).left(16.0).right(16.0)),
+            );
+            content_area = content_area.push(batch_bar);
+        }
+        content_area = content_area
+            .push(body)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        let mut main_row = row![sidebar, content_area].height(Length::Fill);
         if let Some(ref doc_id) = self.info_doc_id {
             if let Some(doc) = self.documents.iter().find(|d| d.id == *doc_id) {
-                let info_panel = self.info_panel(doc);
-                let main = row![sidebar, content_area, info_panel]
-                    .width(Length::Fill)
-                    .height(Length::Fill);
-                return container(column![title_bar, main])
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into();
+                main_row = main_row.push(self.info_panel(doc));
             }
         }
-        content_area = content_area.height(Length::Fill);
 
-        let page = container(column![
-            title_bar,
-            row![sidebar, content_area].height(Length::Fill)
-        ])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(|theme| container::Style {
-            background: Some(iced::Background::Color(tokens(theme).background)),
-            ..Default::default()
-        });
+        let page = container(column![title_bar, main_row])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(iced::Background::Color(tokens(theme).background)),
+                ..Default::default()
+            });
+
+        if self.pending_delete_selected {
+            let overlay = Self::delete_selected_dialog(self.selected.len());
+            return iced::widget::stack![page, overlay]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
+        }
 
         if let Some(ref delete_id) = self.pending_delete_id.clone() {
             let doc_name = self
@@ -992,6 +1212,52 @@ impl State {
                         ))),
                         border: iced::Border {
                             color: iced::Color::from_rgb(0.8, 0.3, 0.3),
+                            width: 1.0,
+                            radius: 6.0.into(),
+                        },
+                        ..Default::default()
+                    })
+                    .padding(iced::Padding::new(6.0).left(16.0).right(16.0)),
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(12)
+        .padding(20)
+        .width(Length::Fixed(380.0));
+
+        container(container(dialog).style(crate::widgets::common::card_style()))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(iced::Background::Color(tokens(theme).overlay)),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn delete_selected_dialog(count: usize) -> Element<'static, Message> {
+        let dialog = column![
+            text("Delete Documents").size(16),
+            text(format!(
+                "Are you sure you want to delete {count} selected document(s)?"
+            ))
+            .size(13)
+            .width(Length::Fixed(320.0)),
+            text("This action cannot be undone.")
+                .size(11)
+                .color(iced::Color::from_rgb(0.7, 0.5, 0.5)),
+            row![
+                crate::widgets::common::subtle_button("Cancel").on_press(Message::CancelDelete),
+                button(text("Delete").size(13).color(iced::Color::WHITE))
+                    .on_press(Message::ConfirmDeleteSelected)
+                    .style(|theme, _status| button::Style {
+                        text_color: tokens(theme).accent_text,
+                        background: Some(iced::Background::Color(tokens(theme).danger)),
+                        border: iced::Border {
+                            color: tokens(theme).danger,
                             width: 1.0,
                             radius: 6.0.into(),
                         },

@@ -122,6 +122,43 @@ impl Vault {
         Ok(self.db.list_tags()?)
     }
 
+    /// Set a document's favorite flag.
+    pub fn set_favorite(&self, id: &str, favorite: bool) -> Result<()> {
+        if let Some(doc) = self.db.get_document(id.to_string())? {
+            self.db
+                .update_document(id.to_string(), doc.title, favorite)?;
+        }
+        Ok(())
+    }
+
+    /// Move a document into a collection (or out of one with `None`).
+    pub fn set_collection(&self, id: &str, collection_id: Option<String>) -> Result<()> {
+        let doc = self
+            .db
+            .get_document(id.to_string())?
+            .ok_or_else(|| anyhow::anyhow!("Document not found: {id}"))?;
+        self.db.update_document_full(
+            doc.id,
+            doc.title,
+            doc.author,
+            doc.description,
+            collection_id,
+            doc.is_favorite,
+            doc.is_conflict,
+            doc.conflict_with,
+            doc.current_page,
+            doc.reading_position,
+        )?;
+        Ok(())
+    }
+
+    /// Attach a tag to a document.
+    pub fn add_tag(&self, id: &str, tag_id: &str) -> Result<()> {
+        self.db
+            .link_document_tag(id.to_string(), tag_id.to_string())?;
+        Ok(())
+    }
+
     #[allow(dead_code)]
     pub fn search_with_all_matches(&self, query: &str) -> Result<Vec<MultiMatchResult>> {
         Ok(self

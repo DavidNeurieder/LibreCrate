@@ -150,13 +150,18 @@ pub fn nav_item<'a, Message: Clone + 'a>(
 
 /// Styling for a card container with border, rounded corners, and background.
 pub fn card_style() -> impl Fn(&iced::Theme) -> container::Style {
-    |theme| {
+    selectable_card_style(false)
+}
+
+/// Card styling that highlights the border when the item is selected.
+pub fn selectable_card_style(selected: bool) -> impl Fn(&iced::Theme) -> container::Style {
+    move |theme| {
         let t = tokens(theme);
         container::Style {
             background: Some(Background::Color(t.card)),
             border: Border {
-                color: t.border,
-                width: 1.0,
+                color: if selected { t.accent } else { t.border },
+                width: if selected { 2.0 } else { 1.0 },
                 radius: radius::MD.into(),
             },
             ..Default::default()

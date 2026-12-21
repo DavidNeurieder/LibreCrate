@@ -166,6 +166,83 @@ fn test_clear_search_resets_results() {
 }
 
 #[test]
+fn test_selection_mode_toggle_and_selection() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    assert!(!state.selection_mode);
+
+    let _ = state.update(Message::ToggleSelectionMode);
+    assert!(state.selection_mode);
+
+    let _ = state.update(Message::ToggleSelected("a".into()));
+    let _ = state.update(Message::ToggleSelected("b".into()));
+    assert_eq!(state.selected.len(), 2);
+    let _ = state.update(Message::ToggleSelected("a".into()));
+    assert_eq!(state.selected.len(), 1);
+    assert!(state.selected.contains("b"));
+
+    let _ = state.update(Message::ToggleSelectionMode);
+    assert!(!state.selection_mode);
+    assert!(state.selected.is_empty());
+}
+
+#[test]
+fn test_batch_favorite_updates_documents() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.documents = vec![
+        sample_doc("a", false, 0, 0, None),
+        sample_doc("b", false, 0, 0, None),
+    ];
+    state.selected = HashSet::from(["a".to_string()]);
+    let _ = state.update(Message::BatchFavorite);
+    assert!(state.documents[0].is_favorite);
+    assert!(!state.documents[1].is_favorite);
+}
+
+#[test]
+fn test_batch_assign_collection_updates_documents() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.documents = vec![sample_doc("a", false, 0, 0, None)];
+    state.selected = HashSet::from(["a".to_string()]);
+    let _ = state.update(Message::BatchAssignCollection(CollectionOption {
+        id: "col-1".into(),
+        name: "Work".into(),
+    }));
+    assert_eq!(state.documents[0].collection_id.as_deref(), Some("col-1"));
+}
+
+#[test]
+fn test_batch_delete_flow() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    state.documents = vec![
+        sample_doc("a", false, 0, 0, None),
+        sample_doc("b", false, 0, 0, None),
+    ];
+    state.selected = HashSet::from(["a".to_string()]);
+
+    let _ = state.update(Message::BatchDelete);
+    assert!(state.pending_delete_selected);
+
+    let _ = state.update(Message::ConfirmDeleteSelected);
+    assert!(!state.pending_delete_selected);
+    assert_eq!(state.documents.len(), 1);
+    assert_eq!(state.documents[0].id, "b");
+    assert!(state.selected.is_empty());
+}
+
+#[test]
+fn test_view_mode_changed() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault);
+    assert_eq!(state.view_mode, ViewMode::Grid);
+    let _ = state.update(Message::ViewModeChanged(ViewMode::List));
+    assert_eq!(state.view_mode, ViewMode::List);
+}
+
+#[test]
 fn test_navigation_messages_no_panic() {
     let vault = make_test_vault();
     let (mut state, _task) = State::new(vault);

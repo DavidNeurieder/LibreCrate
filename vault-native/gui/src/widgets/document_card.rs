@@ -43,6 +43,8 @@ fn reading_progress(doc: &DocumentRow) -> Option<f32> {
 pub fn view<'a>(
     doc: &'a DocumentRow,
     thumbnail: Option<&'a image::Handle>,
+    selection_mode: bool,
+    selected: bool,
 ) -> Element<'a, library::Message> {
     let thumb_element: Element<'a, library::Message> = if let Some(handle) = thumbnail {
         image::Image::new(handle.clone())
@@ -124,12 +126,19 @@ pub fn view<'a>(
         meta = meta.push(common::progress_bar(progress));
     }
 
+    let selection_marker: Element<'a, library::Message> = if selection_mode {
+        text(if selected { "☑" } else { "☐" }).size(13).into()
+    } else {
+        text("").into()
+    };
+
     let card_content = column![
         thumb_element,
         column![
             text(&doc.title).size(13).width(Length::Fill),
             meta,
             row![
+                selection_marker,
                 text("").width(Length::Fill),
                 mouse_area(text("×").size(12).color(Color::from_rgb(0.6, 0.4, 0.4)))
                     .on_press(library::Message::RequestDelete(doc.id.clone())),
@@ -147,11 +156,90 @@ pub fn view<'a>(
     .spacing(0)
     .width(Length::Fill);
 
+    let on_press = if selection_mode {
+        library::Message::ToggleSelected(doc.id.clone())
+    } else {
+        library::Message::OpenDocument(doc.id.clone())
+    };
+
     mouse_area(
         container(card_content)
             .width(Length::Fill)
-            .style(common::card_style()),
+            .style(common::selectable_card_style(selected)),
     )
-    .on_press(library::Message::OpenDocument(doc.id.clone()))
+    .on_press(on_press)
+    .into()
+}
+
+/// A compact list row for the same document, used by the list layout.
+pub fn list_row<'a>(
+    doc: &'a DocumentRow,
+    selection_mode: bool,
+    selected: bool,
+) -> Element<'a, library::Message> {
+    let (badge_label, badge_color) = mime_badge(&doc.mime_type);
+    let opened = common::format_relative_timestamp(doc.last_opened_at);
+    let progress = reading_progress(doc)
+        .map(|p| format!("{:.0}%", p * 100.0))
+        .unwrap_or_default();
+    let star_label = if doc.is_favorite { "★" } else { "☆" };
+    let star_color = if doc.is_favorite {
+        Color::from_rgb(1.0, 0.85, 0.0)
+    } else {
+        Color::from_rgb(0.5, 0.5, 0.5)
+    };
+
+    let leading: Element<'a, library::Message> = if selection_mode {
+        text(if selected { "☑" } else { "☐" }).size(14).into()
+    } else {
+        container(text(badge_label).size(9).color(Color::WHITE))
+            .padding(Padding::new(2.0).left(6).right(6))
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(badge_color)),
+                border: Border {
+                    radius: radius::SM.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .into()
+    };
+
+    let row_content = row![
+        leading,
+        column![
+            text(&doc.title).size(13),
+            row![
+                common::muted(format_file_size(doc.file_size)).size(11),
+                common::muted(opened).size(11),
+                common::muted(progress).size(11),
+            ]
+            .spacing(12),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        mouse_area(text("i").size(11).color(Color::from_rgb(0.5, 0.6, 0.8)))
+            .on_press(library::Message::ShowDocumentInfo(doc.id.clone())),
+        mouse_area(text(star_label).size(12).color(star_color))
+            .on_press(library::Message::ToggleFavorite(doc.id.clone())),
+        mouse_area(text("×").size(12).color(Color::from_rgb(0.6, 0.4, 0.4)))
+            .on_press(library::Message::RequestDelete(doc.id.clone())),
+    ]
+    .spacing(10)
+    .align_y(iced::Alignment::Center)
+    .padding(Padding::new(8.0).horizontal(12.0));
+
+    let on_press = if selection_mode {
+        library::Message::ToggleSelected(doc.id.clone())
+    } else {
+        library::Message::OpenDocument(doc.id.clone())
+    };
+
+    mouse_area(
+        container(row_content)
+            .width(Length::Fill)
+            .style(common::selectable_card_style(selected)),
+    )
+    .on_press(on_press)
     .into()
 }
