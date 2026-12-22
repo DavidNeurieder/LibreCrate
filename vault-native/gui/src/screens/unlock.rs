@@ -213,6 +213,7 @@ mod tests {
     #[test]
     fn test_view_with_password_input() {
         let mut state = State::new();
+        state.vault_exists = true;
         state.password = "mypassword".into();
         let _view = state.view();
     }
@@ -220,13 +221,15 @@ mod tests {
     #[test]
     fn test_view_with_error() {
         let mut state = State::new();
+        state.vault_exists = true;
         state.error = Some("Invalid password".into());
         let _view = state.view();
     }
 
     #[test]
     fn test_view_show_password_button() {
-        let state = State::new();
+        let mut state = State::new();
+        state.vault_exists = true;
         let mut ui = iced_test::simulator(state.view());
         assert!(ui.find("Show").is_ok());
     }
@@ -264,7 +267,8 @@ mod tests {
 
     #[test]
     fn test_ui_toggle_show_password() {
-        let state = State::new();
+        let mut state = State::new();
+        state.vault_exists = true;
         let mut ui = iced_test::simulator(state.view());
         ui.click("Show").unwrap();
         let msgs: Vec<Message> = ui.into_messages().collect();
