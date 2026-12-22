@@ -186,7 +186,12 @@ fn test_zoom_clears_and_rerenders_at_new_width() {
 
     let _ = state.update(Message::ZoomOut);
     assert!((state.zoom - 0.75).abs() < 1e-5);
-    assert!(state.pages.is_empty());
+    // Old images stay visible (stretched) until the visible pages re-render.
+    assert!(!state.pages.is_empty());
+    assert!(state
+        .page_widths
+        .values()
+        .all(|width| *width != target_width(state.zoom)));
     assert!(state.heights.iter().all(|h| h.is_some()));
     assert!((state.heights[0].unwrap() - h0 * 0.75).abs() < 0.5);
     assert_eq!(state.pending_jump, None);
@@ -248,7 +253,12 @@ fn test_zoom_preserves_vertical_anchor() {
     let _ = state.update(Message::ZoomOut);
     let ratio = state.zoom / 1.0;
     assert!((ratio - 0.75).abs() < 1e-5);
-    assert!(state.pages.is_empty());
+    // Old images stay visible until the visible pages re-render.
+    assert!(!state.pages.is_empty());
+    assert!(state
+        .page_widths
+        .values()
+        .all(|width| *width != target_width(state.zoom)));
     assert!(state.heights.iter().all(|h| h.is_some()));
     assert_eq!(state.pending_jump, None);
     for (before, after) in heights_before.iter().zip(state.heights.iter()) {
@@ -339,7 +349,12 @@ fn test_zoom_with_sparse_heights_keeps_viewport_center() {
     let _ = state.update(Message::ZoomOut);
     let ratio = state.zoom / 1.0;
     assert!((ratio - 0.75).abs() < 1e-5);
-    assert!(state.pages.is_empty());
+    // Old images stay visible until the visible pages re-render.
+    assert!(!state.pages.is_empty());
+    assert!(state
+        .page_widths
+        .values()
+        .all(|width| *width != target_width(state.zoom)));
     assert!(state.heights[0].is_some() && state.heights[1].is_none() && state.heights[2].is_some());
     assert_eq!(state.pending_jump, None);
     assert!((state.heights[0].unwrap() - heights_before[0] * ratio).abs() < 0.5);
@@ -1061,4 +1076,31 @@ fn test_saved_position_is_restored() {
     let restore = state.restore.as_ref().unwrap();
     assert_eq!(restore.page, 2);
     assert!((restore.offset_within_page - 10.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn test_visible_page_window_limits_rendered_pages() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+    state.page_count = 100;
+    state.heights = vec![Some(100.0); 100];
+    state.viewport_y = 0.0;
+    state.viewport_visible = 250.0;
+
+    let (start, end, top, bottom) = state.visible_page_window();
+    assert_eq!(start, 0);
+    assert_eq!(end, 6);
+    assert_eq!(top, 0.0);
+    assert!(bottom > 0.0);
+
+    state.viewport_y = state.exact_offset_of(50);
+    let (start, end, top, _bottom) = state.visible_page_window();
+    assert_eq!(start, 47);
+    assert_eq!(end, 56);
+    assert!(top > 0.0);
+
+    state.viewport_y = state.exact_offset_of(99);
+    let (_, end, _, _) = state.visible_page_window();
+    assert_eq!(end, 100);
 }

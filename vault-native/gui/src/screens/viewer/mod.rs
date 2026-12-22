@@ -166,6 +166,7 @@ pub struct State {
     tmp_dir: Option<Arc<tempfile::TempDir>>,
     page_count: usize,
     pages: HashMap<usize, image::Handle>,
+    page_widths: HashMap<usize, i32>,
     heights: Vec<Option<f32>>,
     page_bytes: Vec<usize>,
     render_cursor: usize,
@@ -426,6 +427,7 @@ impl State {
             tmp_dir: None,
             page_count: 0,
             pages: HashMap::new(),
+            page_widths: HashMap::new(),
             heights: Vec::new(),
             page_bytes: Vec::new(),
             render_cursor: 0,
@@ -878,12 +880,14 @@ impl State {
         let i = page.index;
         self.heights[i] = Some(page.height as f32);
         self.page_bytes[i] = page.data.len();
+        self.page_widths.insert(i, page.width as i32);
         let handle = image::Handle::from_rgba(page.width, page.height, page.data);
         self.pages.insert(i, handle);
         self.evict_pages();
     }
 
     fn insert_preview(&mut self, first: RenderedPage) {
+        self.page_widths.insert(first.index, first.width as i32);
         let handle = image::Handle::from_rgba(first.width, first.height, first.data);
         self.pages.insert(first.index, handle);
     }
@@ -929,8 +933,11 @@ impl State {
         let center = self.page_at_y(self.viewport_y + self.viewport_visible / 2.0);
         let window_start = center.saturating_sub(HOLE_WINDOW);
         let window_end = (center + HOLE_WINDOW + 1).min(self.page_count);
+        let target = target_width(self.zoom);
         for idx in window_start..window_end {
-            if !self.pages.contains_key(&idx) {
+            let fresh = self.pages.contains_key(&idx)
+                && self.page_widths.get(&idx).copied() == Some(target);
+            if !fresh {
                 return Some(self.spawn_render(idx));
             }
         }
@@ -1103,8 +1110,8 @@ impl State {
         for h in self.heights.iter_mut().flatten() {
             *h *= ratio;
         }
-        self.pages.clear();
-        self.page_bytes = vec![0; self.page_count];
+        // Keep the previous page images: they are stretched to the new width
+        // until the visible pages are re-rendered at the new zoom.
         self.render_cursor = 0;
         self.render_limit = self.page_count.min(MAX_PRELOAD_PAGES);
         if self.viewport_visible <= 0.0 {
@@ -1468,9 +1475,42 @@ impl State {
             .into()
     }
 
+    /// Page window to build, plus spacer heights for pages outside it.
+    fn visible_page_window(&self) -> (usize, usize, f32, f32) {
+        if self.page_count == 0 {
+            return (0, 0, 0.0, 0.0);
+        }
+        const BUFFER: usize = 3;
+        let (first, last) = if self.viewport_visible <= 0.0 {
+            (0, 10.min(self.page_count - 1))
+        } else {
+            (
+                self.page_at_y(self.viewport_y),
+                self.page_at_y(self.viewport_y + self.viewport_visible),
+            )
+        };
+        let start = first.saturating_sub(BUFFER);
+        let end = (last + BUFFER + 1).min(self.page_count);
+
+        let zoom = self.zoom;
+        let gap = PAGE_GAP * zoom;
+        let top_space = if start > 0 {
+            (self.exact_offset_of(start) - PAD_TOP * zoom - gap).max(0.0)
+        } else {
+            0.0
+        };
+        let bottom_space = if end < self.page_count {
+            (self.content_height() - PAD_BOTTOM * zoom - self.exact_offset_of(end) - gap).max(0.0)
+        } else {
+            0.0
+        };
+        (start, end, top_space, bottom_space)
+    }
+
     fn pages_view(&self) -> Element<'_, Message> {
         let page_width = target_width(self.zoom) as f32;
         let current = self.search_results.get(self.search_index).copied();
+        let (start, end, top_space, bottom_space) = self.visible_page_window();
 
         let mut col = Column::new()
             .spacing(PAGE_GAP * self.zoom)
@@ -1481,9 +1521,17 @@ impl State {
             )
             .width(Length::Fixed(page_width));
 
+        if top_space > 0.0 {
+            col = col.push(
+                Space::new()
+                    .width(Length::Fill)
+                    .height(Length::Fixed(top_space)),
+            );
+        }
+
         let avg_h = self.avg_page_height();
 
-        for i in 0..self.page_count {
+        for i in start..end {
             let page_width = Length::Fixed(page_width);
             let Some(handle) = self.pages.get(&i) else {
                 let h = self.heights.get(i).copied().flatten().unwrap_or(avg_h);
@@ -1523,6 +1571,14 @@ impl State {
             } else {
                 container(page_layer)
             });
+        }
+
+        if bottom_space > 0.0 {
+            col = col.push(
+                Space::new()
+                    .width(Length::Fill)
+                    .height(Length::Fixed(bottom_space)),
+            );
         }
 
         col.into()
