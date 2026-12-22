@@ -168,6 +168,9 @@ pub struct State {
     pages: HashMap<usize, image::Handle>,
     page_widths: HashMap<usize, i32>,
     heights: Vec<Option<f32>>,
+    offsets: std::cell::RefCell<Vec<f32>>,
+    offsets_dirty: std::cell::Cell<bool>,
+    cached_avg_height: std::cell::Cell<f32>,
     page_bytes: Vec<usize>,
     render_cursor: usize,
     render_limit: usize,
@@ -429,6 +432,9 @@ impl State {
             pages: HashMap::new(),
             page_widths: HashMap::new(),
             heights: Vec::new(),
+            offsets: std::cell::RefCell::new(Vec::new()),
+            offsets_dirty: std::cell::Cell::new(true),
+            cached_avg_height: std::cell::Cell::new(BASE_WIDTH),
             page_bytes: Vec::new(),
             render_cursor: 0,
             render_limit: 0,
@@ -498,8 +504,10 @@ impl State {
         state.tmp_dir = Some(cached.tmp_dir);
         state.page_count = cached.page_count;
         state.heights = cached.heights;
+        state.mark_geometry_dirty();
         state.page_bytes = vec![0; cached.page_count];
         state.zoom = cached.zoom;
+        state.mark_geometry_dirty();
         state.render_limit = cached.page_count.min(MAX_PRELOAD_PAGES);
         state.render_cursor = 0;
         state.loading = false;
@@ -602,6 +610,7 @@ impl State {
                 self.page_count = page_count;
                 self.header_subtitle = Some(subtitle_for(&self.doc, page_count));
                 self.heights = vec![None; page_count];
+                self.mark_geometry_dirty();
                 self.page_bytes = vec![0; page_count];
                 self.render_limit = page_count.min(MAX_PRELOAD_PAGES);
                 self.render_cursor = 1;
@@ -760,6 +769,7 @@ impl State {
                         if k < self.page_count && self.heights[k].is_none() {
                             self.heights[k] = Some(h * scale);
                         }
+                        self.mark_geometry_dirty();
                     }
                     let page = jump.page.min(self.page_count.saturating_sub(1));
                     let y = self.exact_offset_of(page) + jump.offset_within_page;
@@ -879,6 +889,7 @@ impl State {
         }
         let i = page.index;
         self.heights[i] = Some(page.height as f32);
+        self.mark_geometry_dirty();
         self.page_bytes[i] = page.data.len();
         self.page_widths.insert(i, page.width as i32);
         let handle = image::Handle::from_rgba(page.width, page.height, page.data);
@@ -963,35 +974,62 @@ impl State {
         )
     }
 
-    fn avg_page_height(&self) -> f32 {
+    fn mark_geometry_dirty(&self) {
+        self.offsets_dirty.set(true);
+    }
+
+    /// Recompute page offsets (top of each page) and the average height.
+    fn rebuild_offsets(&self) {
         let mut sum = 0.0f32;
         let mut n = 0usize;
         for h in self.heights.iter().copied().flatten() {
             sum += h;
             n += 1;
         }
-        if n > 0 {
+        let avg = if n > 0 {
             sum / n as f32
         } else {
             (BASE_WIDTH * self.zoom) * 1.4
+        };
+        self.cached_avg_height.set(avg);
+
+        let gap = PAGE_GAP * self.zoom;
+        let mut acc = PAD_TOP * self.zoom;
+        let mut offsets = Vec::with_capacity(self.page_count + 1);
+        for i in 0..self.page_count {
+            offsets.push(acc);
+            let h = self.heights.get(i).copied().flatten().unwrap_or(avg);
+            acc += h + gap;
         }
+        offsets.push(acc);
+        *self.offsets.borrow_mut() = offsets;
+        self.offsets_dirty.set(false);
+    }
+
+    fn offsets(&self) -> std::cell::Ref<'_, Vec<f32>> {
+        if self.offsets_dirty.get() {
+            self.rebuild_offsets();
+        }
+        self.offsets.borrow()
+    }
+
+    fn avg_page_height(&self) -> f32 {
+        self.offsets();
+        self.cached_avg_height.get()
     }
 
     fn page_at_y(&self, y: f32) -> usize {
         if self.page_count == 0 {
             return 0;
         }
-        let avg = self.avg_page_height();
-        let gap = PAGE_GAP * self.zoom;
-        let mut acc = PAD_TOP * self.zoom;
-        for i in 0..self.page_count {
-            let h = self.heights.get(i).copied().flatten().unwrap_or(avg);
-            if y <= acc + h {
-                return i;
-            }
-            acc += h + gap;
+        let offsets = self.offsets();
+        match offsets[..self.page_count]
+            .binary_search_by(|offset| offset.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal))
+        {
+            Ok(index) => index,
+            Err(0) => 0,
+            Err(index) => index - 1,
         }
-        self.page_count - 1
     }
 
     fn all_heights_up_to(&self, i: usize) -> bool {
@@ -1000,13 +1038,8 @@ impl State {
     }
 
     fn exact_offset_of(&self, i: usize) -> f32 {
-        let avg = self.avg_page_height();
-        let gap = PAGE_GAP * self.zoom;
-        let mut acc = PAD_TOP * self.zoom;
-        for k in 0..i {
-            acc += self.heights.get(k).copied().flatten().unwrap_or(avg) + gap;
-        }
-        acc
+        let offsets = self.offsets();
+        offsets.get(i.min(self.page_count)).copied().unwrap_or(0.0)
     }
 
     fn estimated_offset_of(&self, i: usize) -> f32 {
@@ -1110,6 +1143,7 @@ impl State {
         for h in self.heights.iter_mut().flatten() {
             *h *= ratio;
         }
+        self.mark_geometry_dirty();
         // Keep the previous page images: they are stretched to the new width
         // until the visible pages are re-rendered at the new zoom.
         self.render_cursor = 0;

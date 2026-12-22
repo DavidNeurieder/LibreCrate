@@ -1104,3 +1104,24 @@ fn test_visible_page_window_limits_rendered_pages() {
     let (_, end, _, _) = state.visible_page_window();
     assert_eq!(end, 100);
 }
+
+#[test]
+fn test_cached_offsets_match_page_positions() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+    state.page_count = 50;
+    state.heights = vec![Some(120.0); 50];
+
+    for page in [0usize, 1, 10, 25, 49] {
+        let offset = state.exact_offset_of(page);
+        assert_eq!(state.page_at_y(offset), page, "offset {offset}");
+        assert_eq!(state.page_at_y(offset + 119.0), page);
+    }
+    assert!(state.content_height() > state.exact_offset_of(49));
+
+    // Changing a height invalidates the cache.
+    state.heights[10] = Some(500.0);
+    state.mark_geometry_dirty();
+    assert!(state.exact_offset_of(11) > state.exact_offset_of(10) + 500.0);
+}
