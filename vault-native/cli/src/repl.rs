@@ -110,10 +110,20 @@ fn is_sensitive(line: &str) -> bool {
     shlex::split(line)
         .map(|args| {
             args.iter().any(|arg| {
-                matches!(
-                    arg.as_str(),
-                    "-p" | "--password" | "-P" | "--backup-password"
-                )
+                let arg = arg.as_str();
+                // These flags carry a path or a stream, never the secret itself.
+                if arg == "--password-file"
+                    || arg.starts_with("--password-file=")
+                    || arg == "--password-stdin"
+                {
+                    return false;
+                }
+                arg == "-p"
+                    || arg == "-P"
+                    || arg.starts_with("-p")
+                    || arg.starts_with("-P")
+                    || arg.starts_with("--password")
+                    || arg.starts_with("--backup-password")
             })
         })
         .unwrap_or(false)
@@ -552,7 +562,12 @@ mod tests {
         assert!(is_sensitive("init /tmp/v -p secret"));
         assert!(is_sensitive("restore b.bak -P secret"));
         assert!(is_sensitive("list /tmp/v --password secret"));
+        assert!(is_sensitive("init /tmp/v --password=secret"));
+        assert!(is_sensitive("init /tmp/v -psecret"));
+        assert!(is_sensitive("restore b.bak -P=secret"));
         assert!(!is_sensitive("list /tmp/v"));
+        assert!(!is_sensitive("list /tmp/v --password-file /tmp/pw"));
+        assert!(!is_sensitive("list /tmp/v --password-stdin"));
         assert!(!is_sensitive("search password management"));
     }
 }

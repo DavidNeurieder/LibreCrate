@@ -47,7 +47,12 @@ pub fn run(session: &Session, args: ImportArgs) -> anyhow::Result<()> {
         if args.progress {
             eprintln!("[{}/{}] {}", index + 1, files.len(), path.display());
         }
-        match import_one(&conn, &session.vault_dir, &session.master_key, path) {
+        match import_one(
+            &conn,
+            &session.vault_dir,
+            session.master_key.as_slice(),
+            path,
+        ) {
             Ok(_) => imported += 1,
             Err(e) => errors.push(format!("{}: {}", path.display(), e)),
         }

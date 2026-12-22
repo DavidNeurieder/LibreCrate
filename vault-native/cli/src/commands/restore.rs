@@ -25,7 +25,7 @@ pub fn run(session: &Session, args: RestoreArgs) -> anyhow::Result<()> {
     let stats = vault_native::vault_ops::merge_backup_to_vault(
         &session.vault_dir,
         &conn,
-        Some(&session.master_key),
+        Some(session.master_key.as_slice()),
         &backup_data,
         backup_pass,
     )?;

@@ -18,7 +18,7 @@ pub fn run(session: &Session, args: OpenArgs) -> anyhow::Result<()> {
         &conn,
         &session.vault_dir,
         &doc.id,
-        Some(&session.master_key),
+        Some(session.master_key.as_slice()),
     )
     .ok_or_else(|| anyhow::anyhow!("File data not found for document '{}'", doc.title))?;
 

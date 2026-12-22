@@ -12,7 +12,7 @@ pub struct Session {
     pub vault_dir: PathBuf,
     /// Kept for backup/restore, which need the original password. Zeroized on drop.
     pub password: Zeroizing<String>,
-    pub master_key: Vec<u8>,
+    pub master_key: Zeroizing<Vec<u8>>,
     pub output: Output,
 }
 
@@ -30,7 +30,7 @@ impl Session {
         Ok(Self {
             vault_dir,
             password: Zeroizing::new(password.to_string()),
-            master_key,
+            master_key: Zeroizing::new(master_key),
             output,
         })
     }
@@ -42,7 +42,7 @@ impl Session {
             db_path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("invalid vault path"))?,
-            &self.master_key,
+            self.master_key.as_slice(),
         )?;
         Ok(conn)
     }
