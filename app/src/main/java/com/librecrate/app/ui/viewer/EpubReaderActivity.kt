@@ -147,6 +147,15 @@ class EpubReaderActivity : FragmentActivity() {
         val file = File(filePath)
         if (!file.exists()) { finish(); return }
         epubFile = file
+        if (savedInstanceState != null) {
+            // EpubNavigatorFragment has no empty constructor; it can only be
+            // instantiated by the Readium FragmentFactory created from the
+            // decrypted publication. That factory is set asynchronously in
+            // EpubReaderHost, so prevent FragmentManager from restoring a saved
+            // fragment with the default factory (which crashes on rotation or
+            // process recreation).
+            savedInstanceState.remove("android:support:fragments")
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         updateScreenCaptureFlag()
