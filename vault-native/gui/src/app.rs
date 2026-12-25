@@ -61,6 +61,7 @@ pub enum Message {
 
 pub struct App {
     pub screen: Screen,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub dnd: dnd::Dnd,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub dnd_pending: Arc<Mutex<VecDeque<PathBuf>>>,
