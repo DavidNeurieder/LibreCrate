@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Desktop / Windows
+
+- **Windows GUI build**: the Iced desktop GUI now builds natively for Windows with the same vault, backup, and reading-position behaviour as Linux. X11-specific window-handle extraction and Xdnd drag-and-drop are gated to Linux; Windows uses winit `FileDropped` events.
+- **Safer external-open temp files**: decrypted temp exports are created with owner-only permissions on Unix and cleaned up with retries on Windows, where an associated viewer may briefly hold an exclusive file handle.
+- **Windows packages and CI**: `windows-latest` CI runs fmt, clippy `-D warnings`, GUI tests, and a release build, then produces a portable zip and an NSIS per-user installer with optional "Open with" registration. See `README.md` and `packaging/windows/`.
+
 ## 0.7.0 (2026-12-19)
 
 ### Notes

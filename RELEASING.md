@@ -153,6 +153,23 @@ Output: `out/appimage/LibreCrate-GUI-x86_64.AppImage`
 packaging/release.sh --arch aarch64-unknown-linux-gnu
 ```
 
+### Option D: Windows portable zip + installer
+
+On Windows (or using the `rust-gui-windows` CI artifact):
+
+```powershell
+cd vault-native
+cargo build --release -p librecrate-gui -p librecrate
+cd ..
+.\packaging\windows\package-windows.ps1 `
+  -GuiExe vault-native\target\release\librecrate-gui.exe `
+  -CliExe vault-native\target\release\librecrate.exe `
+  -Version 0.7.0
+```
+
+Outputs `out/releases/librecrate-windows-x86_64.zip` and
+`out/releases/librecrate-0.7.0-setup.exe` (NSIS installer, requires `makensis`).
+
 ## Step 4: Create GitHub Release
 
 1. Go to https://github.com/neurieder/LibreCrate/releases/new
@@ -162,6 +179,7 @@ packaging/release.sh --arch aarch64-unknown-linux-gnu
    - `app-release.apk` (signed Android APK)
    - `librecrate-linux-x86_64.tar.gz`
    - `LibreCrate-GUI-x86_64.AppImage` (if built)
+   - `librecrate-windows-x86_64.zip` and `librecrate-<version>-setup.exe`
 5. Copy the changelog from `CHANGELOG.md` into release notes
 6. Publish the release
 
