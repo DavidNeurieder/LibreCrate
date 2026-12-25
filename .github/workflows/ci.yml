@@ -145,6 +145,43 @@ jobs:
           if-no-files-found: error
 
   # -------------------------------------------------------------------------
+  # macOS GUI: native Apple build of the Iced GUI. Iced's default x11/wayland
+  # feature deps are target-gated in winit, so no extra setup is needed.
+  # -------------------------------------------------------------------------
+  rust-gui-macos:
+    name: macOS GUI (fmt, clippy -D warnings, tests, release build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vault-native
+          cache-on-failure: true
+      - name: Ensure Perl (for vendored OpenSSL)
+        run: |
+          if ! command -v perl >/dev/null 2>&1; then
+            brew install perl
+          fi
+          perl --version
+      - name: Formatting (librecrate-gui)
+        run: cargo fmt --manifest-path vault-native/Cargo.toml -p librecrate-gui -- --check
+      - name: Clippy GUI (deny warnings)
+        run: cargo clippy --manifest-path vault-native/Cargo.toml -p librecrate-gui --all-targets -- -D warnings
+      - name: Test GUI
+        run: cargo test --manifest-path vault-native/Cargo.toml -p librecrate-gui
+      - name: Build GUI + CLI (release)
+        run: cargo build --manifest-path vault-native/Cargo.toml -p librecrate-gui -p librecrate --release
+      - name: Upload macOS GUI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: librecrate-gui-macos
+          path: vault-native/target/release/librecrate-gui
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
   # Coverage baseline for the Rust workspace. Uploaded as an LCOV artifact;
   # deliberately no hard threshold yet so unrelated churn cannot fail CI.
   # -------------------------------------------------------------------------

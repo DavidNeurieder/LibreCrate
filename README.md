@@ -170,6 +170,21 @@ cd ..
   -Version 0.7.0
 ```
 
+### macOS
+
+Build with the Apple target (no extra system packages; Perl is preinstalled on
+GitHub macOS runners):
+
+```sh
+cd vault-native
+cargo build --release -p librecrate-gui -p librecrate
+```
+
+The binary lands in `target/release/librecrate-gui`. Vaults default to
+`~/Library/Application Support/librecrate/vault` and config to
+`~/Library/Application Support/librecrate/config.toml`. No installer exists yet;
+a portable zip and a signed `.pkg` will be added before the next release.
+
 ## Testing
 
 ### Android

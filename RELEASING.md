@@ -170,6 +170,18 @@ cd ..
 Outputs `out/releases/librecrate-windows-x86_64.zip` and
 `out/releases/librecrate-0.7.0-setup.exe` (NSIS installer, requires `makensis`).
 
+### Option E: macOS
+
+On macOS (or via the `rust-gui-macos` CI artifact):
+
+```sh
+cd vault-native
+cargo build --release -p librecrate-gui -p librecrate
+```
+
+The binaries land in `vault-native/target/release/`. Package them into a zip
+for now; a signed `.pkg` will be added before the next release.
+
 ## Step 4: Create GitHub Release
 
 1. Go to https://github.com/neurieder/LibreCrate/releases/new
@@ -180,6 +192,7 @@ Outputs `out/releases/librecrate-windows-x86_64.zip` and
    - `librecrate-linux-x86_64.tar.gz`
    - `LibreCrate-GUI-x86_64.AppImage` (if built)
    - `librecrate-windows-x86_64.zip` and `librecrate-<version>-setup.exe`
+   - `librecrate-macos-<arch>.zip` (when built)
 5. Copy the changelog from `CHANGELOG.md` into release notes
 6. Publish the release
 
