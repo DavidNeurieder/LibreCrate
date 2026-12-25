@@ -65,8 +65,9 @@ LibreCrate v$Version — Windows (x86_64)
 
 Portable usage:
   Run librecrate-gui.exe directly. No installation or administrator rights needed.
-  The vault is stored under %LOCALAPPDATA%\LibreCrate (config under %APPDATA%\LibreCrate)
-  unless you choose another location on the first-run screen.
+  The vault is stored under %LOCALAPPDATA%\librecrate\vault (config under
+  %APPDATA%\librecrate\config.toml) unless you choose another location
+  on the first-run screen.
 
 Included:
   librecrate-gui.exe  Desktop GUI (Iced)

@@ -1,5 +1,6 @@
 use iced::{Element, Subscription, Task, Theme};
 use std::collections::VecDeque;
+#[cfg(target_os = "linux")]
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,7 @@ impl Clone for DndPending {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Hash for DndPending {
     fn hash<H: Hasher>(&self, state: &mut H) {
         Arc::as_ptr(&self.0).hash(state);
