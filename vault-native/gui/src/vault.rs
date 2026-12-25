@@ -427,8 +427,8 @@ pub(crate) mod tests {
         F: FnMut() -> bool,
     {
         // Slow CI runners (e.g. MSVC debug builds with parallel tests) can take
-        // longer than 10 s for MuPDF to index two documents in the background.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        // ~1 min for MuPDF to lay out and index EPUB/FB2 text in the background.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while std::time::Instant::now() < deadline {
             if check() {
                 return true;
@@ -535,27 +535,6 @@ pub(crate) mod tests {
 
         tv.vault.import_file(&epub).unwrap();
         tv.vault.import_file(&fb2).unwrap();
-        let diag = || {
-            let inspect = |path: &std::path::Path, mime: &str| {
-                let open = vault_native::pdf::PdfHandle::open(path.to_string_lossy().to_string())
-                    .and_then(|h| h.page_count())
-                    .map_err(|e| format!("{e:?}"));
-                let text = vault_native::pdf::extract_document_text(&path.to_string_lossy(), mime)
-                    .map(|t| (t.len(), t.chars().take(80).collect::<String>()));
-                format!("open={open:?}, text={text:?}")
-            };
-            format!(
-                "results={:?}, epub: {}, fb2: {}",
-                tv.vault
-                    .search_with_all_matches("LibreCrateMiniEpub")
-                    .unwrap()
-                    .iter()
-                    .map(|r| r.title.clone())
-                    .collect::<Vec<_>>(),
-                inspect(&epub, "application/epub+zip"),
-                inspect(&fb2, "application/x-fictionbook+xml")
-            )
-        };
         assert!(
             wait_for(|| {
                 tv.vault
@@ -564,8 +543,13 @@ pub(crate) mod tests {
                     .len()
                     == 2
             }),
-            "background extraction never indexed both documents: {}",
-            diag()
+            "background extraction never indexed both documents (results: {:?})",
+            tv.vault
+                .search_with_all_matches("LibreCrateMiniEpub")
+                .unwrap()
+                .iter()
+                .map(|r| r.title.clone())
+                .collect::<Vec<_>>()
         );
 
         let results = tv
