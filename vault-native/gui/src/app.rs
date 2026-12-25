@@ -46,6 +46,7 @@ pub enum Message {
     Viewer(screens::viewer::Message),
     Navigate(Navigation),
     FileDropped(PathBuf),
+    #[cfg(target_os = "linux")]
     WindowReady(Option<u32>),
     ThemeChanged(ThemePreference),
     ToggleFullscreen,
@@ -93,8 +94,10 @@ pub fn boot() -> (App, Task<Message>) {
         })
         .unwrap_or(false);
 
-    // Request the X11 window XID after the window is created
-    let xid_task = iced::window::latest().then(|maybe_id| match maybe_id {
+    // Request the X11 window XID after the window is created (Linux only;
+    // other platforms use winit FileDropped events via drop_event_handler).
+    #[cfg(target_os = "linux")]
+    let xid_task: Task<Option<u32>> = iced::window::latest().then(|maybe_id| match maybe_id {
         Some(id) => iced::window::run(id, |window| match window.window_handle().ok() {
             Some(handle) => match handle.as_raw() {
                 iced::window::raw_window_handle::RawWindowHandle::Xlib(h) => Some(h.window as u32),
@@ -105,6 +108,8 @@ pub fn boot() -> (App, Task<Message>) {
         }),
         None => Task::done(None),
     });
+    #[cfg(not(target_os = "linux"))]
+    let xid_task: Task<Option<u32>> = Task::none();
 
     if vault_exists {
         let unlock = screens::unlock::State::new();
@@ -119,7 +124,16 @@ pub fn boot() -> (App, Task<Message>) {
                 fullscreen: false,
                 pending_open,
             },
-            xid_task.map(Message::WindowReady),
+            {
+                #[cfg(target_os = "linux")]
+                {
+                    xid_task.map(Message::WindowReady)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    xid_task.discard()
+                }
+            },
         )
     } else {
         let first_run = screens::first_run::State::new();
@@ -134,7 +148,16 @@ pub fn boot() -> (App, Task<Message>) {
                 fullscreen: false,
                 pending_open,
             },
-            xid_task.map(Message::WindowReady),
+            {
+                #[cfg(target_os = "linux")]
+                {
+                    xid_task.map(Message::WindowReady)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    xid_task.discard()
+                }
+            },
         )
     }
 }
@@ -228,10 +251,12 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             }
             Task::none()
         }
+        #[cfg(target_os = "linux")]
         Message::WindowReady(Some(xid)) => {
             app.dnd.start(xid);
             Task::none()
         }
+        #[cfg(target_os = "linux")]
         Message::WindowReady(None) => {
             tracing::warn!("Could not extract X11 window ID for DnD");
             Task::none()
