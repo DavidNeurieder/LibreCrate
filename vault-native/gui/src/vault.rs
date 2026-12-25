@@ -268,10 +268,11 @@ impl Vault {
         let path_buf = path.to_path_buf();
         let id_clone = id.clone();
         std::thread::spawn(move || {
-            if let Some(text) =
-                vault_native::pdf::extract_document_text(&path_buf.to_string_lossy(), &mime)
-            {
-                let _ = db.update_document_text_content(id_clone, Some(text));
+            match vault_native::pdf::extract_document_text(&path_buf.to_string_lossy(), &mime) {
+                Some(text) => {
+                    let _ = db.update_document_text_content(id_clone, Some(text));
+                }
+                None => tracing::debug!("no text extracted from {}", path_buf.display()),
             }
         });
 
@@ -425,7 +426,9 @@ pub(crate) mod tests {
     where
         F: FnMut() -> bool,
     {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // Slow CI runners (e.g. MSVC debug builds with parallel tests) can take
+        // longer than 10 s for MuPDF to index two documents in the background.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             if check() {
                 return true;
@@ -540,7 +543,13 @@ pub(crate) mod tests {
                     .len()
                     == 2
             }),
-            "background extraction never indexed both documents"
+            "background extraction never indexed both documents (results: {:?})",
+            tv.vault
+                .search_with_all_matches("LibreCrateMiniEpub")
+                .unwrap()
+                .iter()
+                .map(|r| r.title.clone())
+                .collect::<Vec<_>>()
         );
 
         let results = tv
