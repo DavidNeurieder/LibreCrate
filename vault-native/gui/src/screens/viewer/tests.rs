@@ -20,9 +20,9 @@ fn import_sample(vault: &Vault, name: &str) -> DocumentRow {
 }
 
 fn loaded_state(vault: &Arc<Vault>, doc: DocumentRow) -> State {
-    let (mut state, _task) = State::new(doc.clone(), vault.clone());
+    let (mut state, _task) = State::new(doc.clone(), vault.clone(), None);
     assert!(state.loading);
-    let loaded = load_document(vault, &doc).unwrap();
+    let loaded = load_document(vault, &doc, 1.0).unwrap();
     let _ = state.update(Message::Loaded(Ok(loaded)));
     assert!(!state.loading);
     assert!(state.error.is_none());
@@ -33,7 +33,7 @@ fn loaded_state(vault: &Arc<Vault>, doc: DocumentRow) -> State {
 fn test_load_document_opens_real_pdf() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "search_3page.pdf");
-    let loaded = load_document(&vault, &doc).unwrap();
+    let loaded = load_document(&vault, &doc, 1.0).unwrap();
     assert_eq!(loaded.page_count, 3);
     assert_eq!(loaded.first.index, 0);
     assert!(!loaded.first.data.is_empty());
@@ -53,7 +53,7 @@ fn test_load_document_rejects_fake_pdf() {
         .into_iter()
         .find(|d| d.id == id)
         .unwrap();
-    assert!(load_document(&vault, &doc).is_err());
+    assert!(load_document(&vault, &doc, 1.0).is_err());
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn test_load_document_opens_epub() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "mini.epub");
     assert_eq!(doc.mime_type, "application/epub+zip");
-    let loaded = load_document(&vault, &doc).unwrap();
+    let loaded = load_document(&vault, &doc, 1.0).unwrap();
     assert!(loaded.page_count > 0);
     assert_eq!(loaded.first.index, 0);
     assert!(!loaded.first.data.is_empty());
@@ -89,7 +89,7 @@ fn test_load_document_opens_epub() {
 fn test_load_document_opens_script_epub() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "mini_scripts.epub");
-    let loaded = load_document(&vault, &doc).unwrap();
+    let loaded = load_document(&vault, &doc, 1.0).unwrap();
     assert!(loaded.page_count > 0);
     assert_eq!(loaded.first.index, 0);
     assert!(!loaded.first.data.is_empty());
@@ -107,7 +107,7 @@ fn test_load_document_opens_cbz() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "mini.cbz");
     assert_eq!(doc.mime_type, "application/x-cbr");
-    let loaded = load_document(&vault, &doc).unwrap();
+    let loaded = load_document(&vault, &doc, 1.0).unwrap();
     assert_eq!(loaded.page_count, 2);
     let p0 = render_page(&loaded.handle, 0, target_width(1.0)).unwrap();
     assert!(p0.width > 0 && p0.height > 0 && !p0.data.is_empty());
@@ -119,7 +119,7 @@ fn test_load_document_opens_cbz() {
 fn test_load_document_opens_fb2() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "mini.fb2");
-    let loaded = load_document(&vault, &doc).unwrap();
+    let loaded = load_document(&vault, &doc, 1.0).unwrap();
     assert!(loaded.page_count > 0);
     let text = loaded.handle.extract_text(0).unwrap();
     assert!(
@@ -136,7 +136,9 @@ fn test_state_loads_and_renders_all_pages() {
 
     assert_eq!(state.page_count, 3);
     assert_eq!(state.pages.len(), 1);
-    assert!(state.heights[0].is_none());
+    // First page is rendered once at the actual display width.
+    assert!(state.heights[0].is_some());
+    assert_eq!(state.page_widths[&0], target_width(state.zoom));
     assert_eq!(state.render_limit, 3);
 
     let handle = state.handle.clone().unwrap();
@@ -434,11 +436,11 @@ fn test_view_toolbar_when_loaded() {
 fn test_view_loading_and_error_states() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "search_3page.pdf");
-    let (state, _task) = State::new(doc.clone(), vault.clone());
+    let (state, _task) = State::new(doc.clone(), vault.clone(), None);
     let mut ui = iced_test::simulator(state.view());
     assert!(ui.find("Opening document…").is_ok());
 
-    let (mut state, _task) = State::new(doc, vault.clone());
+    let (mut state, _task) = State::new(doc, vault.clone(), None);
     state.loading = false;
     state.error = Some("boom".into());
     let mut ui = iced_test::simulator(state.view());
@@ -484,7 +486,7 @@ fn test_position_round_trip_via_db_and_restore() {
     let pos = fresh_doc.reading_position.as_deref().unwrap();
     assert!(pos.contains("\"page\":2"), "position was: {pos}");
 
-    let (state2, _task) = State::new(fresh_doc, vault.clone());
+    let (state2, _task) = State::new(fresh_doc, vault.clone(), None);
     assert!((state2.zoom - 1.25).abs() < 1e-5);
     let restore = state2.restore.expect("restore target set");
     assert_eq!(restore.page, 2);
@@ -952,7 +954,7 @@ fn test_initial_zoom_applies_before_load_only() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "search_3page.pdf");
 
-    let (mut fresh, _task) = State::new(doc.clone(), vault.clone());
+    let (mut fresh, _task) = State::new(doc.clone(), vault.clone(), None);
     fresh.set_initial_zoom(1.5);
     assert!((fresh.zoom - 1.5).abs() < f32::EPSILON);
 
@@ -1071,7 +1073,7 @@ fn test_saved_position_is_restored() {
     doc.current_page = 2;
     doc.reading_position = Some(r#"{"page":2,"offsetY":10.0,"zoom":1.25}"#.into());
 
-    let (state, _task) = State::new(doc, vault);
+    let (state, _task) = State::new(doc, vault, None);
     assert!(state.has_saved_position());
     let restore = state.restore.as_ref().unwrap();
     assert_eq!(restore.page, 2);

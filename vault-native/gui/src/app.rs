@@ -326,10 +326,8 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
                 app.screen = Screen::Viewer(state);
                 task
             } else {
-                let (mut state, task) = screens::viewer::State::new(doc, vault);
-                if !state.has_saved_position() {
-                    state.set_initial_zoom(app.config.viewer_zoom);
-                }
+                let (state, task) =
+                    screens::viewer::State::new(doc, vault, Some(app.config.viewer_zoom));
                 app.screen = Screen::Viewer(state);
                 Task::batch([task, viewer_window_size_task()])
             }
@@ -795,8 +793,11 @@ mod tests {
     #[test]
     fn window_close_request_returns_close_task() {
         let vault = crate::vault::tests::make_test_vault();
-        let (viewer, _task) =
-            screens::viewer::State::new(vault_native::db::queries::DocumentRow::default(), vault);
+        let (viewer, _task) = screens::viewer::State::new(
+            vault_native::db::queries::DocumentRow::default(),
+            vault,
+            None,
+        );
         let mut app = App {
             screen: Screen::Viewer(viewer),
             dnd: dnd::Dnd::new(),

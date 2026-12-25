@@ -120,13 +120,9 @@ impl PdfHandle {
     ) -> Result<PdfPageRender, PdfError> {
         let guard = self.doc.lock().map_err(|_| PdfError::LockFailed)?;
 
-        let page_count = guard
-            .0
-            .page_count()
-            .map_err(|e| PdfError::QueryFailed { msg: e.to_string() })?;
-        if page_index < 0 || page_index >= page_count {
+        if page_index < 0 {
             return Err(PdfError::LoadPageFailed {
-                msg: format!("Page index {page_index} out of range (0..{page_count})"),
+                msg: format!("Page index {page_index} out of range"),
             });
         }
 
@@ -174,6 +170,34 @@ impl PdfHandle {
 
         page.text(TextExtractOptions::default())
             .map_err(|e| PdfError::ExtractFailed { msg: e.to_string() })
+    }
+
+    /// Heights of the first `count` pages at `target_width`, computed from page
+    /// bounds without rasterizing pixmaps. Used for fast scroll-position math.
+    pub fn page_heights(&self, count: i32, target_width: i32) -> Result<Vec<f32>, PdfError> {
+        let guard = self.doc.lock().map_err(|_| PdfError::LockFailed)?;
+        let page_count = guard
+            .0
+            .page_count()
+            .map_err(|e| PdfError::QueryFailed { msg: e.to_string() })?;
+        let count = count.clamp(0, page_count) as usize;
+        let mut heights = Vec::with_capacity(count);
+        for i in 0..count {
+            let page = guard
+                .0
+                .load_page(i as i32)
+                .map_err(|e| PdfError::LoadPageFailed { msg: e.to_string() })?;
+            let bounds = page
+                .bounds()
+                .map_err(|e| PdfError::QueryFailed { msg: e.to_string() })?;
+            let height = if bounds.width() > 0.0 && target_width > 0 {
+                bounds.height() * (target_width as f32 / bounds.width())
+            } else {
+                bounds.height()
+            };
+            heights.push(height);
+        }
+        Ok(heights)
     }
 
     pub fn page_size(&self, page_index: i32) -> Result<PdfPageSize, PdfError> {
@@ -310,6 +334,33 @@ mod tests {
             extract_document_text(&path.to_string_lossy(), "application/vnd.comicbook+zip")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn test_page_heights_match_rendered_aspect_ratio() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("mini.epub");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../gui/test_resources/mini.epub"),
+            &path,
+        )
+        .unwrap();
+        let handle = PdfHandle::open(path.to_string_lossy().to_string()).unwrap();
+        let count = handle.page_count().unwrap();
+        let target = 880;
+        let heights = handle.page_heights(count, target).unwrap();
+        assert_eq!(heights.len(), count as usize);
+        for i in 0..count {
+            let rendered = handle.render_page(i, target).unwrap();
+            assert!(
+                (heights[i as usize] - rendered.height as f32).abs() <= 1.0,
+                "page {i}: bounds {} vs rendered {}",
+                heights[i as usize],
+                rendered.height
+            );
+        }
+        assert!(handle.page_heights(999, target).unwrap().len() == count as usize);
     }
 
     #[test]

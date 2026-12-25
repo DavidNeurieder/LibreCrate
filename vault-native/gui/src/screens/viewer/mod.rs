@@ -19,12 +19,10 @@ const PAD_BOTTOM: f32 = 10.0;
 const BASE_WIDTH: f32 = 880.0;
 const ZOOM_STEPS: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const MAX_PRELOAD_PAGES: usize = 12;
-const PREVIEW_SCALE: f32 = 0.5;
 const PRELOAD_BATCH: usize = 20;
 const CACHE_BYTE_CAP: usize = 192 * 1024 * 1024;
 const KEEP_RADIUS: usize = 24;
 const HOLE_WINDOW: usize = 5;
-const MEASURE_WIDTH: i32 = 8;
 const MEASURE_LIMIT: usize = 600;
 const SCROLL_ID: &str = "viewer-scroll";
 const SEARCH_INPUT_ID: &str = "viewer-search";
@@ -339,16 +337,7 @@ fn render_thumbnail_batch(handle: &PdfHandle, count: usize) -> Vec<(usize, Vec<u
         .collect()
 }
 
-fn measure_heights(handle: &PdfHandle, count: usize, width: i32) -> Result<Vec<f32>, String> {
-    let mut heights = Vec::with_capacity(count);
-    for i in 0..count {
-        let r = render_page(handle, i, width)?;
-        heights.push(r.height as f32 * (BASE_WIDTH / width as f32));
-    }
-    Ok(heights)
-}
-
-fn load_document(vault: &Vault, doc: &DocumentRow) -> Result<LoadedDoc, String> {
+fn load_document(vault: &Vault, doc: &DocumentRow, zoom: f32) -> Result<LoadedDoc, String> {
     let data = vault
         .db
         .export_document_file(vault.base_dir.to_string_lossy().to_string(), doc.id.clone())
@@ -365,7 +354,9 @@ fn load_document(vault: &Vault, doc: &DocumentRow) -> Result<LoadedDoc, String> 
     if page_count <= 0 {
         return Err("This PDF has no pages".to_string());
     }
-    let first = render_page(&handle, 0, target_width(PREVIEW_SCALE))?;
+    // Render the first page once at the actual display width so it can be used
+    // directly as a fresh page (no low-res preview + duplicate full render).
+    let first = render_page(&handle, 0, target_width(zoom))?;
 
     Ok(LoadedDoc {
         handle,
@@ -400,8 +391,14 @@ fn parse_restore(doc: &DocumentRow) -> (f32, Option<JumpTarget>) {
 }
 
 impl State {
-    pub fn new(doc: DocumentRow, vault: Arc<Vault>) -> (Self, Task<crate::app::Message>) {
-        let state = Self::base(doc, vault);
+    /// Create the viewer with a configured default zoom (used when the document
+    /// has no saved reading position).
+    pub fn new(
+        doc: DocumentRow,
+        vault: Arc<Vault>,
+        default_zoom: Option<f32>,
+    ) -> (Self, Task<crate::app::Message>) {
+        let state = Self::base_with_zoom(doc, vault, default_zoom);
         let task = state.load();
         (state, task)
     }
@@ -421,7 +418,18 @@ impl State {
     }
 
     fn base(doc: DocumentRow, vault: Arc<Vault>) -> Self {
-        let (zoom, restore) = parse_restore(&doc);
+        Self::base_with_zoom(doc, vault, None)
+    }
+
+    fn base_with_zoom(doc: DocumentRow, vault: Arc<Vault>, default_zoom: Option<f32>) -> Self {
+        let (mut zoom, restore) = parse_restore(&doc);
+        if restore.is_none() {
+            if let Some(z) = default_zoom {
+                if z.is_finite() && z > 0.0 {
+                    zoom = z.clamp(0.25, 3.0);
+                }
+            }
+        }
         Self {
             vault,
             doc,
@@ -474,9 +482,10 @@ impl State {
     fn load(&self) -> Task<crate::app::Message> {
         let vault = self.vault.clone();
         let doc = self.doc.clone();
+        let zoom = self.zoom;
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || load_document(&vault, &doc))
+                tokio::task::spawn_blocking(move || load_document(&vault, &doc, zoom))
                     .await
                     .map_err(|e| e.to_string())?
             },
@@ -615,8 +624,23 @@ impl State {
                 self.render_limit = page_count.min(MAX_PRELOAD_PAGES);
                 self.render_cursor = 1;
                 self.loading = false;
-                self.insert_preview(first);
-                let mut tasks = vec![self.spawn_render(0)];
+                let first_rendered = RenderedPage {
+                    index: first.index,
+                    data: first.data,
+                    width: first.width,
+                    height: first.height,
+                };
+                let fresh_first =
+                    (first_rendered.width as i32 - target_width(self.zoom)).abs() <= 2;
+                if fresh_first {
+                    self.insert_rendered(first_rendered);
+                } else {
+                    self.insert_preview(first_rendered);
+                }
+                let mut tasks = Vec::new();
+                if !fresh_first {
+                    tasks.push(self.spawn_render(0));
+                }
                 if let Some(jump) = self.restore.take() {
                     let page = jump.page.min(self.page_count - 1);
                     self.current_page = page;
@@ -1099,7 +1123,9 @@ impl State {
                 tasks.push(Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            measure_heights(&handle, page, MEASURE_WIDTH)
+                            handle
+                                .page_heights(page as i32, BASE_WIDTH as i32)
+                                .map_err(|e| e.to_string())
                         })
                         .await
                         .map_err(|e| e.to_string())?
