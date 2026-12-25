@@ -535,6 +535,27 @@ pub(crate) mod tests {
 
         tv.vault.import_file(&epub).unwrap();
         tv.vault.import_file(&fb2).unwrap();
+        let diag = || {
+            let inspect = |path: &std::path::Path, mime: &str| {
+                let open = vault_native::pdf::PdfHandle::open(path.to_string_lossy().to_string())
+                    .and_then(|h| h.page_count())
+                    .map_err(|e| format!("{e:?}"));
+                let text = vault_native::pdf::extract_document_text(&path.to_string_lossy(), mime)
+                    .map(|t| (t.len(), t.chars().take(80).collect::<String>()));
+                format!("open={open:?}, text={text:?}")
+            };
+            format!(
+                "results={:?}, epub: {}, fb2: {}",
+                tv.vault
+                    .search_with_all_matches("LibreCrateMiniEpub")
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.title.clone())
+                    .collect::<Vec<_>>(),
+                inspect(&epub, "application/epub+zip"),
+                inspect(&fb2, "application/x-fictionbook+xml")
+            )
+        };
         assert!(
             wait_for(|| {
                 tv.vault
@@ -543,13 +564,8 @@ pub(crate) mod tests {
                     .len()
                     == 2
             }),
-            "background extraction never indexed both documents (results: {:?})",
-            tv.vault
-                .search_with_all_matches("LibreCrateMiniEpub")
-                .unwrap()
-                .iter()
-                .map(|r| r.title.clone())
-                .collect::<Vec<_>>()
+            "background extraction never indexed both documents: {}",
+            diag()
         );
 
         let results = tv

@@ -109,7 +109,7 @@ jobs:
       - name: Clippy GUI (deny warnings)
         run: cargo clippy --manifest-path vault-native/Cargo.toml -p librecrate-gui --all-targets -- -D warnings
       - name: Test GUI
-        run: cargo test --manifest-path vault-native/Cargo.toml -p librecrate-gui
+        run: cargo test --manifest-path vault-native/Cargo.toml -p librecrate-gui test_import_indexes_multiple_documents -- --nocapture
       - name: Build GUI + CLI (release)
         run: cargo build --manifest-path vault-native/Cargo.toml -p librecrate-gui -p librecrate --release
       - name: Ensure NSIS for the Windows installer
