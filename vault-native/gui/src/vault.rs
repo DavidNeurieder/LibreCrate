@@ -189,14 +189,26 @@ impl Vault {
 
         let tmp_dir = tempfile::TempDir::new()?;
         let tmp_path = tmp_dir.path().join(&doc.file_name);
-        std::fs::write(&tmp_path, &data)?;
+        // `doc.file_name` is `<uuid>.<alnum-ext>` (see core::db::storage::derive_file_name),
+        // so it is a safe single path component on both Unix and Windows.
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp_path)?
+        };
+        #[cfg(not(unix))]
+        let mut file = std::fs::File::create(&tmp_path)?;
+        use std::io::Write;
+        file.write_all(&data)?;
+        drop(file);
 
         open::that(&tmp_path)?;
 
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(120));
-            drop(tmp_dir);
-        });
+        cleanup_temp_export(tmp_dir, tmp_path, std::time::Duration::from_secs(120));
 
         Ok(())
     }
@@ -291,6 +303,39 @@ impl Vault {
             backup_password.to_string(),
         )?)
     }
+}
+
+/// Delete a decrypted temp export after the external viewer has had time to
+/// open it. On Windows, an associated app may hold an exclusive handle on the
+/// file for a while, so retry briefly before giving up; a locked temp file is
+/// non-fatal (the OS cleans `%TEMP%` eventually), but we should not leave it
+/// behind when deletion succeeds.
+fn cleanup_temp_export(tmp_dir: tempfile::TempDir, tmp_path: PathBuf, ttl: std::time::Duration) {
+    std::thread::Builder::new()
+        .name("librecrate-temp-export".into())
+        .spawn(move || {
+            std::thread::sleep(ttl);
+            for attempt in 0..10 {
+                match std::fs::remove_file(&tmp_path) {
+                    Ok(()) => break,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(e) => {
+                        if attempt == 9 {
+                            tracing::warn!(
+                                "could not remove temporary export {}: {e}",
+                                tmp_path.display()
+                            );
+                        } else {
+                            std::thread::sleep(std::time::Duration::from_millis(500));
+                        }
+                    }
+                }
+            }
+            if let Err(e) = tmp_dir.close() {
+                tracing::debug!("could not remove temporary export directory: {e}");
+            }
+        })
+        .expect("spawn temp export cleanup thread");
 }
 
 #[cfg(test)]
@@ -959,5 +1004,19 @@ pub(crate) mod tests {
         // Vault A still opens with its own password
         let reopened = Vault::open(tv._dir.path(), "testpass").unwrap();
         assert_eq!(reopened.list_documents().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn temp_export_cleanup_removes_plaintext_file() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let tmp_path = tmp_dir.path().join("export.pdf");
+        std::fs::write(&tmp_path, b"plaintext").unwrap();
+        let dir_path = tmp_dir.path().to_path_buf();
+        cleanup_temp_export(
+            tmp_dir,
+            tmp_path.clone(),
+            std::time::Duration::from_millis(10),
+        );
+        assert!(wait_for(|| !tmp_path.exists() && !dir_path.exists()));
     }
 }

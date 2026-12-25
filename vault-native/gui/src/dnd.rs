@@ -11,12 +11,12 @@ mod stub {
 
     pub struct Dnd;
 
+    /// Non-Linux platforms receive dropped files from winit's
+    /// `iced::window::Event::FileDropped`, so no X11 DnD helper is needed.
     impl Dnd {
         pub fn new() -> Self {
             Self
         }
-
-        pub fn start(&self, _window_xid: u32) {}
 
         pub fn pending(&self) -> Arc<Mutex<VecDeque<PathBuf>>> {
             Arc::new(Mutex::new(VecDeque::new()))

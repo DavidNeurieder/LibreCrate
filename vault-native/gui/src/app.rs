@@ -9,8 +9,10 @@ use crate::dnd;
 use crate::screens::{self, Navigation};
 use crate::theme::ThemePreference;
 
+#[cfg(target_os = "linux")]
 struct DndPending(Arc<Mutex<VecDeque<PathBuf>>>);
 
+#[cfg(target_os = "linux")]
 impl Clone for DndPending {
     fn clone(&self) -> Self {
         Self(self.0.clone())
@@ -58,6 +60,7 @@ pub enum Message {
 pub struct App {
     pub screen: Screen,
     pub dnd: dnd::Dnd,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub dnd_pending: Arc<Mutex<VecDeque<PathBuf>>>,
     pub viewer_cache: VecDeque<screens::viewer::CachedViewer>,
     pub config: Config,
