@@ -104,12 +104,15 @@ if ($Makensis -and (Test-Path $Makensis)) {
         Remove-Item -Force $installer
     }
     $nsi = Join-Path $scriptDir "librecrate.nsi"
+    # Do not embed quotes inside /D values: PowerShell quotes the whole
+    # argument when needed, and NSIS would otherwise keep the inner quotes
+    # literally in the define (breaking OutFile/File).
     & $Makensis `
         "/DVERSION=$Version" `
-        "/DGUI_EXE=`"$guiPath`"" `
+        "/DGUI_EXE=$guiPath" `
         "/DHAS_CLI=$hasCli" `
-        "/DCLI_EXE=`"$cliPath`"" `
-        "/DOUTFILE=`"$installer`"" `
+        "/DCLI_EXE=$cliPath" `
+        "/DOUTFILE=$installer" `
         $nsi
     if ($LASTEXITCODE -ne 0) {
         throw "makensis failed with exit code $LASTEXITCODE"

@@ -89,6 +89,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: vault-native
+          # C dependency builds are slow on Windows; don't discard the cache
+          # when a later packaging step fails.
+          cache-on-failure: true
       - name: Ensure Perl and NASM for vendored OpenSSL
         shell: pwsh
         run: |
