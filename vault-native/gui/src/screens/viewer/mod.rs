@@ -244,6 +244,11 @@ fn type_label(mime: &str) -> String {
     }
 }
 
+/// Documents with an outline (PDF, EPUB) open their contents panel by default.
+fn outline_capability(doc: &DocumentRow) -> bool {
+    doc.mime_type.contains("pdf") || doc.mime_type.contains("epub")
+}
+
 fn subtitle_for(doc: &DocumentRow, page_count: usize) -> String {
     format!(
         "{page_count} pages · {} · {}",
@@ -430,6 +435,7 @@ impl State {
                 }
             }
         }
+        let outline_open = outline_capability(&doc);
         Self {
             vault,
             doc,
@@ -470,7 +476,7 @@ impl State {
             search_results_open: false,
             page_input: String::new(),
             outline: Vec::new(),
-            outline_open: false,
+            outline_open,
             thumbnail_pages: HashMap::new(),
             thumbnails_open: false,
             thumbnails_loading: false,
@@ -531,7 +537,11 @@ impl State {
         state.current_page = page;
         state.last_persisted_page = page;
         state.viewport_y = jump_page.map(|_| 0.0).unwrap_or(cached.scroll_y);
-        let task = state.jump_to(page, offset);
+        let mut tasks = vec![state.jump_to(page, offset)];
+        if let Some(task) = state.outline_load_task() {
+            tasks.push(task);
+        }
+        let task = Task::batch(tasks);
         (state, task)
     }
 
@@ -646,6 +656,9 @@ impl State {
                     self.current_page = page;
                     self.last_persisted_page = page;
                     tasks.push(self.jump_to(page, jump.offset_within_page));
+                }
+                if let Some(task) = self.outline_load_task() {
+                    tasks.push(task);
                 }
                 if tasks.len() == 1 {
                     tasks.remove(0)
@@ -771,6 +784,17 @@ impl State {
             }
             Message::ToggleSearchResults => {
                 self.search_results_open = !self.search_results_open;
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    return operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    );
+                }
                 Task::none()
             }
             Message::JumpToSearchResult(index) => {
@@ -838,22 +862,28 @@ impl State {
             }
             Message::ToggleOutline => {
                 self.outline_open = !self.outline_open;
-                if self.outline_open && self.outline.is_empty() {
-                    if let Some(handle) = &self.handle {
-                        let handle = handle.clone();
-                        return Task::perform(
-                            async move {
-                                tokio::task::spawn_blocking(move || {
-                                    handle.outline().map_err(|e| e.to_string())
-                                })
-                                .await
-                                .unwrap_or_else(|e| Err(e.to_string()))
-                            },
-                            |res| crate::app::Message::Viewer(Message::OutlineLoaded(res)),
-                        );
+                let mut tasks: Vec<Task<crate::app::Message>> = Vec::new();
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    tasks.push(operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    ));
+                }
+                if self.outline_open {
+                    if let Some(task) = self.outline_load_task() {
+                        tasks.push(task);
                     }
                 }
-                Task::none()
+                match tasks.len() {
+                    0 => Task::none(),
+                    1 => tasks.remove(0),
+                    _ => Task::batch(tasks),
+                }
             }
             Message::OutlineLoaded(Ok(entries)) => {
                 self.outline = entries;
@@ -866,22 +896,41 @@ impl State {
             }
             Message::ToggleThumbnails => {
                 self.thumbnails_open = !self.thumbnails_open;
-                if !self.thumbnails_open || !self.thumbnail_pages.is_empty() {
-                    return Task::none();
+                let mut tasks: Vec<Task<crate::app::Message>> = Vec::new();
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    tasks.push(operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    ));
                 }
-                let Some(handle) = self.handle.clone() else {
-                    return Task::none();
-                };
-                self.thumbnails_loading = true;
-                let count = self.page_count.min(THUMBNAIL_LIMIT);
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || render_thumbnail_batch(&handle, count))
-                            .await
-                            .unwrap_or_default()
-                    },
-                    |rendered| crate::app::Message::Viewer(Message::ThumbnailsRendered(rendered)),
-                )
+                if self.thumbnails_open && self.thumbnail_pages.is_empty() {
+                    if let Some(handle) = self.handle.clone() {
+                        self.thumbnails_loading = true;
+                        let count = self.page_count.min(THUMBNAIL_LIMIT);
+                        tasks.push(Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    render_thumbnail_batch(&handle, count)
+                                })
+                                .await
+                                .unwrap_or_default()
+                            },
+                            |rendered| {
+                                crate::app::Message::Viewer(Message::ThumbnailsRendered(rendered))
+                            },
+                        ));
+                    }
+                }
+                match tasks.len() {
+                    0 => Task::none(),
+                    1 => tasks.remove(0),
+                    _ => Task::batch(tasks),
+                }
             }
             Message::ThumbnailsRendered(rendered) => {
                 self.thumbnails_loading = false;
@@ -1148,6 +1197,23 @@ impl State {
         } else {
             Task::batch(tasks)
         }
+    }
+
+    /// Task that loads the document outline when the contents panel is open
+    /// but the outline has not been loaded yet.
+    fn outline_load_task(&self) -> Option<Task<crate::app::Message>> {
+        if !self.outline_open || !self.outline.is_empty() {
+            return None;
+        }
+        let handle = self.handle.clone()?;
+        Some(Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || handle.outline().map_err(|e| e.to_string()))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            |res| crate::app::Message::Viewer(Message::OutlineLoaded(res)),
+        ))
     }
 
     fn set_zoom(&mut self, index: usize) -> Task<crate::app::Message> {

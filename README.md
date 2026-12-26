@@ -134,12 +134,56 @@ cd vault-native
 
 # Build CLI
 cargo build --release --package librecrate
-# → target/release/librecrate
+# → target/release/librecrate (or librecrate.exe on Windows)
 
 # Build GUI
 cargo build --release --package librecrate-gui
-# → target/release/librecrate-gui
+# → target/release/librecrate-gui (or librecrate-gui.exe on Windows)
 ```
+
+### Windows
+
+Download either the portable zip (`librecrate-windows-x86_64.zip`) or the
+installer (`librecrate-<version>-setup.exe`) from GitHub Releases:
+
+- **Installer**: per-user install into `%LOCALAPPDATA%\Programs\LibreCrate` — no
+  administrator rights required. Adds Start Menu and Desktop shortcuts, an
+  entry in Add/Remove Programs, and (optionally) LibreCrate in the Windows
+  "Open with" menu for supported documents without changing your default app.
+- **Portable zip**: unpack and run `librecrate-gui.exe` directly.
+
+Vaults default to `%LOCALAPPDATA%\librecrate\vault` and config to
+`%APPDATA%\librecrate\config.toml`. Drag-and-drop, native file dialogs, and
+backups compatible with Linux/macOS/Android are supported. Binaries are
+unsigned, so Windows SmartScreen may show a first-run warning.
+
+To build and package locally on Windows (requires Rust 1.94.0, Strawberry Perl,
+and NASM for vendored OpenSSL):
+
+```powershell
+cd vault-native
+cargo build --release -p librecrate-gui -p librecrate
+cd ..
+.\packaging\windows\package-windows.ps1 `
+  -GuiExe vault-native\target\release\librecrate-gui.exe `
+  -CliExe vault-native\target\release\librecrate.exe `
+  -Version 0.7.0
+```
+
+### macOS
+
+Build with the Apple target (no extra system packages; Perl is preinstalled on
+GitHub macOS runners):
+
+```sh
+cd vault-native
+cargo build --release -p librecrate-gui -p librecrate
+```
+
+The binary lands in `target/release/librecrate-gui`. Vaults default to
+`~/Library/Application Support/librecrate/vault` and config to
+`~/Library/Application Support/librecrate/config.toml`. No installer exists yet;
+a portable zip and a signed `.pkg` will be added before the next release.
 
 ## Testing
 
