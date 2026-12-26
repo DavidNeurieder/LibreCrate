@@ -895,10 +895,7 @@ impl State {
                 Task::none()
             }
             Message::JumpToOutlinePage(page) => {
-                // Clicking an outline entry for the page we are already on
-                // keeps the current position instead of snapping to the
-                // top of the page.
-                if page < self.page_count && page != self.current_page {
+                if page < self.page_count {
                     self.jump_to(page, 0.0)
                 } else {
                     Task::none()
