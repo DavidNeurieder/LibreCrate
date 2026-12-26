@@ -494,6 +494,29 @@ fn test_position_round_trip_via_db_and_restore() {
 }
 
 #[test]
+fn test_toggle_contents_keeps_scroll_position() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+    assert!(state.outline_open); // PDF opens contents by default
+
+    let y1 = state.exact_offset_of(1) + 42.0;
+    let _ = state.update(Message::ViewportChanged(y1, 600.0));
+    let before = state.last_scroll_y;
+    assert!(before > 0.0);
+
+    // Close contents panel — position should not change.
+    let _ = state.update(Message::ToggleOutline);
+    assert!(!state.outline_open);
+    assert!((state.last_scroll_y - before).abs() < 1e-3);
+
+    // Open contents panel again — position should still not change.
+    let _ = state.update(Message::ToggleOutline);
+    assert!(state.outline_open);
+    assert!((state.last_scroll_y - before).abs() < 1e-3);
+}
+
+#[test]
 fn test_cached_reopen_keeps_position() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "search_3page.pdf");

@@ -784,6 +784,17 @@ impl State {
             }
             Message::ToggleSearchResults => {
                 self.search_results_open = !self.search_results_open;
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    return operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    );
+                }
                 Task::none()
             }
             Message::JumpToSearchResult(index) => {
@@ -851,12 +862,28 @@ impl State {
             }
             Message::ToggleOutline => {
                 self.outline_open = !self.outline_open;
+                let mut tasks: Vec<Task<crate::app::Message>> = Vec::new();
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    tasks.push(operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    ));
+                }
                 if self.outline_open {
                     if let Some(task) = self.outline_load_task() {
-                        return task;
+                        tasks.push(task);
                     }
                 }
-                Task::none()
+                match tasks.len() {
+                    0 => Task::none(),
+                    1 => tasks.remove(0),
+                    _ => Task::batch(tasks),
+                }
             }
             Message::OutlineLoaded(Ok(entries)) => {
                 self.outline = entries;
@@ -869,22 +896,41 @@ impl State {
             }
             Message::ToggleThumbnails => {
                 self.thumbnails_open = !self.thumbnails_open;
-                if !self.thumbnails_open || !self.thumbnail_pages.is_empty() {
-                    return Task::none();
+                let mut tasks: Vec<Task<crate::app::Message>> = Vec::new();
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    tasks.push(operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    ));
                 }
-                let Some(handle) = self.handle.clone() else {
-                    return Task::none();
-                };
-                self.thumbnails_loading = true;
-                let count = self.page_count.min(THUMBNAIL_LIMIT);
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || render_thumbnail_batch(&handle, count))
-                            .await
-                            .unwrap_or_default()
-                    },
-                    |rendered| crate::app::Message::Viewer(Message::ThumbnailsRendered(rendered)),
-                )
+                if self.thumbnails_open && self.thumbnail_pages.is_empty() {
+                    if let Some(handle) = self.handle.clone() {
+                        self.thumbnails_loading = true;
+                        let count = self.page_count.min(THUMBNAIL_LIMIT);
+                        tasks.push(Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    render_thumbnail_batch(&handle, count)
+                                })
+                                .await
+                                .unwrap_or_default()
+                            },
+                            |rendered| {
+                                crate::app::Message::Viewer(Message::ThumbnailsRendered(rendered))
+                            },
+                        ));
+                    }
+                }
+                match tasks.len() {
+                    0 => Task::none(),
+                    1 => tasks.remove(0),
+                    _ => Task::batch(tasks),
+                }
             }
             Message::ThumbnailsRendered(rendered) => {
                 self.thumbnails_loading = false;
