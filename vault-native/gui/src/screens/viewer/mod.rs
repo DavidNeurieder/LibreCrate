@@ -244,6 +244,11 @@ fn type_label(mime: &str) -> String {
     }
 }
 
+/// Documents with an outline (PDF, EPUB) open their contents panel by default.
+fn outline_capability(doc: &DocumentRow) -> bool {
+    doc.mime_type.contains("pdf") || doc.mime_type.contains("epub")
+}
+
 fn subtitle_for(doc: &DocumentRow, page_count: usize) -> String {
     format!(
         "{page_count} pages · {} · {}",
@@ -430,6 +435,7 @@ impl State {
                 }
             }
         }
+        let outline_open = outline_capability(&doc);
         Self {
             vault,
             doc,
@@ -470,7 +476,7 @@ impl State {
             search_results_open: false,
             page_input: String::new(),
             outline: Vec::new(),
-            outline_open: false,
+            outline_open,
             thumbnail_pages: HashMap::new(),
             thumbnails_open: false,
             thumbnails_loading: false,
@@ -531,7 +537,11 @@ impl State {
         state.current_page = page;
         state.last_persisted_page = page;
         state.viewport_y = jump_page.map(|_| 0.0).unwrap_or(cached.scroll_y);
-        let task = state.jump_to(page, offset);
+        let mut tasks = vec![state.jump_to(page, offset)];
+        if let Some(task) = state.outline_load_task() {
+            tasks.push(task);
+        }
+        let task = Task::batch(tasks);
         (state, task)
     }
 
@@ -646,6 +656,9 @@ impl State {
                     self.current_page = page;
                     self.last_persisted_page = page;
                     tasks.push(self.jump_to(page, jump.offset_within_page));
+                }
+                if let Some(task) = self.outline_load_task() {
+                    tasks.push(task);
                 }
                 if tasks.len() == 1 {
                     tasks.remove(0)
@@ -838,19 +851,9 @@ impl State {
             }
             Message::ToggleOutline => {
                 self.outline_open = !self.outline_open;
-                if self.outline_open && self.outline.is_empty() {
-                    if let Some(handle) = &self.handle {
-                        let handle = handle.clone();
-                        return Task::perform(
-                            async move {
-                                tokio::task::spawn_blocking(move || {
-                                    handle.outline().map_err(|e| e.to_string())
-                                })
-                                .await
-                                .unwrap_or_else(|e| Err(e.to_string()))
-                            },
-                            |res| crate::app::Message::Viewer(Message::OutlineLoaded(res)),
-                        );
+                if self.outline_open {
+                    if let Some(task) = self.outline_load_task() {
+                        return task;
                     }
                 }
                 Task::none()
@@ -892,7 +895,10 @@ impl State {
                 Task::none()
             }
             Message::JumpToOutlinePage(page) => {
-                if page < self.page_count {
+                // Clicking an outline entry for the page we are already on
+                // keeps the current position instead of snapping to the
+                // top of the page.
+                if page < self.page_count && page != self.current_page {
                     self.jump_to(page, 0.0)
                 } else {
                     Task::none()
@@ -1148,6 +1154,23 @@ impl State {
         } else {
             Task::batch(tasks)
         }
+    }
+
+    /// Task that loads the document outline when the contents panel is open
+    /// but the outline has not been loaded yet.
+    fn outline_load_task(&self) -> Option<Task<crate::app::Message>> {
+        if !self.outline_open || !self.outline.is_empty() {
+            return None;
+        }
+        let handle = self.handle.clone()?;
+        Some(Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || handle.outline().map_err(|e| e.to_string()))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            |res| crate::app::Message::Viewer(Message::OutlineLoaded(res)),
+        ))
     }
 
     fn set_zoom(&mut self, index: usize) -> Task<crate::app::Message> {
