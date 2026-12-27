@@ -1661,60 +1661,6 @@ impl State {
         let top_page = (self.page_at_y(self.viewport_y) + 1).min(self.page_count);
         let zoom_pct = (self.zoom * 100.0).round() as i64;
 
-        // Reserve a fixed-height slot so showing/hiding the HUD never shifts
-        // the document or changes the scrollable viewport.
-        let hud_slot: Element<'_, Message> = if self.reading_controls_visible {
-            container(
-                row![
-                    text(format!("Page {top_page}/{}", self.page_count))
-                        .size(13)
-                        .style(|theme: &iced::Theme| {
-                            text::Style {
-                                color: Some(tokens(theme).text),
-                            }
-                        }),
-                    Space::new().width(Length::Fill),
-                    common::subtle_button("-").on_press(Message::ZoomOut),
-                    text(format!("{zoom_pct}%"))
-                        .size(12)
-                        .style(|theme: &iced::Theme| {
-                            text::Style {
-                                color: Some(tokens(theme).text_muted),
-                            }
-                        }),
-                    common::subtle_button("+").on_press(Message::ZoomIn),
-                    common::subtle_button("Exit fullscreen").on_press(Message::ExitReadingMode),
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-            )
-            .width(Length::Fill)
-            .height(Length::Fixed(48.0))
-            .padding(iced::Padding::new(6.0).horizontal(16.0))
-            .style(|theme: &iced::Theme| {
-                let t = tokens(theme);
-                container::Style {
-                    background: Some(Background::Color(t.surface_raised)),
-                    border: Border {
-                        color: t.border,
-                        width: 1.0,
-                        radius: crate::theme::radius::MD.into(),
-                    },
-                    ..Default::default()
-                }
-            })
-            .into()
-        } else {
-            Space::new()
-                .width(Length::Fill)
-                .height(Length::Fixed(48.0))
-                .into()
-        };
-
-        let hud_bar = container(hud_slot)
-            .width(Length::Fill)
-            .padding(iced::Padding::new(0.0).horizontal(12.0).top(10.0));
-
         let document = container(self.document_scroll())
             .width(Length::Fill)
             .height(Length::Fill)
@@ -1726,7 +1672,47 @@ impl State {
                 }
             });
 
-        column![hud_bar, document]
+        // When hidden, show only the document (no reserved gap / no overlay).
+        if !self.reading_controls_visible {
+            return document.into();
+        }
+
+        let hud = container(
+            row![
+                text(format!("Page {top_page}/{}", self.page_count))
+                    .size(13)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(tokens(theme).text),
+                    }),
+                Space::new().width(Length::Fill),
+                common::subtle_button("-").on_press(Message::ZoomOut),
+                text(format!("{zoom_pct}%"))
+                    .size(12)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(tokens(theme).text_muted),
+                    }),
+                common::subtle_button("+").on_press(Message::ZoomIn),
+                common::subtle_button("Exit fullscreen").on_press(Message::ExitReadingMode),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding(iced::Padding::new(6.0).horizontal(16.0))
+        .style(|theme: &iced::Theme| {
+            let t = tokens(theme);
+            container::Style {
+                background: Some(Background::Color(t.surface)),
+                border: Border {
+                    color: t.border,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..Default::default()
+            }
+        });
+
+        column![hud, document]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
