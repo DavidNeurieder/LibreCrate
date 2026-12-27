@@ -244,12 +244,7 @@ pub fn list_row<'a>(
     let leading: Element<'a, library::Message> = if selection_mode {
         text(if selected { "☑" } else { "☐" }).size(14).into()
     } else {
-        text(badge_label)
-            .size(11)
-            .style(|theme: &iced::Theme| iced::widget::text::Style {
-                color: Some(tokens(theme).text_muted),
-            })
-            .into()
+        text("").into()
     };
 
     let thumb: Element<'a, library::Message> = if let Some(handle) = thumbnail {
