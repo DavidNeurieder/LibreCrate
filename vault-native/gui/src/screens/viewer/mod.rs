@@ -1664,12 +1664,9 @@ impl State {
         let document = container(self.document_scroll())
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(|theme: &iced::Theme| {
-                let t = tokens(theme);
-                container::Style {
-                    background: Some(Background::Color(t.background)),
-                    ..Default::default()
-                }
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::WHITE)),
+                ..Default::default()
             });
 
         // When hidden, show only the document (no reserved gap / no overlay).
