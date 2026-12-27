@@ -151,7 +151,10 @@ pub fn view<'a>(
     let card_content = column![
         thumb_element,
         column![
-            text(&doc.title).size(13).width(Length::Fill),
+            text(&doc.title)
+                .size(13)
+                .width(Length::Fill)
+                .height(Length::Fixed(36.0)),
             meta,
             row![
                 selection_marker,
@@ -166,11 +169,12 @@ pub fn view<'a>(
             .spacing(8)
             .align_y(iced::Alignment::Center),
         ]
-        .spacing(6)
-        .padding(Padding::new(10.0)),
+        .spacing(8)
+        .padding(Padding::new(12.0)),
     ]
     .spacing(0)
-    .width(Length::Fill);
+    .width(Length::Fill)
+    .height(Length::Fixed(290.0));
 
     let on_press = if selection_mode {
         library::Message::ToggleSelected(doc.id.clone())
@@ -180,7 +184,8 @@ pub fn view<'a>(
 
     mouse_area(
         container(card_content)
-            .width(Length::Fill)
+            .width(Length::FillPortion(1))
+            .height(Length::Fixed(290.0))
             .style(common::selectable_card_style(selected)),
     )
     .on_press(on_press)
@@ -191,6 +196,7 @@ pub fn view<'a>(
 /// A compact list row for the same document, used by the list layout.
 pub fn list_row<'a>(
     doc: &'a DocumentRow,
+    thumbnail: Option<&'a image::Handle>,
     selection_mode: bool,
     selected: bool,
 ) -> Element<'a, library::Message> {
@@ -222,8 +228,52 @@ pub fn list_row<'a>(
             .into()
     };
 
+    let thumb: Element<'a, library::Message> = if let Some(handle) = thumbnail {
+        container(
+            image::Image::new(handle.clone())
+                .content_fit(iced::ContentFit::Cover)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fixed(44.0))
+        .height(Length::Fixed(60.0))
+        .style(|_| container::Style {
+            border: iced::Border {
+                radius: radius::SM.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
+    } else {
+        let (label, color) = mime_badge(&doc.mime_type);
+        container(text(label).size(10).color(Color::from_rgb(0.9, 0.9, 0.9)))
+            .width(Length::Fixed(44.0))
+            .height(Length::Fixed(60.0))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(move |theme| {
+                let t = tokens(theme);
+                container::Style {
+                    background: Some(iced::Background::Color(Color {
+                        r: color.r * if t.is_dark { 0.35 } else { 0.8 },
+                        g: color.g * if t.is_dark { 0.35 } else { 0.8 },
+                        b: color.b * if t.is_dark { 0.35 } else { 0.8 },
+                        a: 1.0,
+                    })),
+                    border: iced::Border {
+                        radius: radius::SM.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            })
+            .into()
+    };
+
     let row_content = row![
         leading,
+        thumb,
         column![
             text(&doc.title).size(13),
             row![
@@ -242,7 +292,7 @@ pub fn list_row<'a>(
         mouse_area(text("×").size(12).color(Color::from_rgb(0.6, 0.4, 0.4)))
             .on_press(library::Message::RequestDelete(doc.id.clone())),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(iced::Alignment::Center)
     .padding(Padding::new(8.0).horizontal(12.0));
 

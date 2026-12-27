@@ -1174,29 +1174,34 @@ impl State {
                         filtered
                             .iter()
                             .fold(Column::new().spacing(6).padding(16), |col, doc| {
+                                let thumb = self.thumbnails.get(&doc.id);
                                 col.push(document_card::list_row(
                                     doc,
+                                    thumb,
                                     self.selection_mode,
                                     self.selected.contains(&doc.id),
                                 ))
                             });
                     scrollable(list).into()
                 } else {
-                    let grid = filtered.chunks(3).fold(
+                    let grid = filtered.chunks(4).fold(
                         Column::new().spacing(12).padding(16),
                         |col, chunk| {
                             let mut row = Row::new().spacing(12).width(Length::Fill);
                             for doc in chunk {
                                 let thumb = self.thumbnails.get(&doc.id);
-                                row = row.push(document_card::view(
-                                    doc,
-                                    thumb,
-                                    self.selection_mode,
-                                    self.selected.contains(&doc.id),
-                                ));
+                                row = row.push(
+                                    container(document_card::view(
+                                        doc,
+                                        thumb,
+                                        self.selection_mode,
+                                        self.selected.contains(&doc.id),
+                                    ))
+                                    .width(Length::FillPortion(1)),
+                                );
                             }
-                            for _ in chunk.len()..3 {
-                                row = row.push(Space::new().width(Length::Fill));
+                            for _ in chunk.len()..4 {
+                                row = row.push(Space::new().width(Length::FillPortion(1)));
                             }
                             col.push(row)
                         },
