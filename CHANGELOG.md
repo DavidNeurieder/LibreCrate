@@ -4,6 +4,7 @@
 
 ### Desktop / macOS / Windows
 
+- **Fullscreen reading mode**: `F11` / the viewer Fullscreen button enter an immersive reading view (navbar, toolbar, and side panels hidden) with a small auto-hiding HUD (page/zoom controls and exit). `Escape` leaves reading mode first; the reading position, zoom, and open panels are restored on exit. `Ctrl+F` while in reading mode exits it and focuses in-document search.
 - **macOS CI job**: `macos-latest` CI runs fmt, clippy `-D warnings`, GUI tests, and a release build of the GUI, and uploads the binary as an artifact. macOS needs no code changes (the X11 DnD/XID gating already excludes macOS). See `ideas/macos_gui_plan.md`.
 - **Windows GUI build**: the Iced desktop GUI now builds natively for Windows with the same vault, backup, and reading-position behaviour as Linux. X11-specific window-handle extraction and Xdnd drag-and-drop are gated to Linux; Windows uses winit `FileDropped` events.
 - **Safer external-open temp files**: decrypted temp exports are created with owner-only permissions on Unix and cleaned up with retries on Windows, where an associated viewer may briefly hold an exclusive file handle.

@@ -42,6 +42,7 @@ Encrypted document vault for Android, Linux, macOS, and Windows — stores, view
 - **Backup/Restore**: Export and import encrypted backups from the GUI; imports merge into the existing library and recreate missing thumbnails
 - **Password change**: Change vault password from the settings screen
 - **Settings**: Theme selection, vault info, and security options
+- **Fullscreen reading mode**: `F11` / the viewer Fullscreen button enter an immersive document view (navbar, toolbar, and side panels hidden) with a small auto-hiding HUD; `Escape` leaves it first, and the reading position, zoom, and open panels are restored afterwards
 
 ### CLI
 

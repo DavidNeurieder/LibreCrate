@@ -1484,6 +1484,11 @@ impl State {
             self.viewer()
         };
 
+        if self.reading_mode {
+            // Reading mode hides the navbar as well.
+            return body;
+        }
+
         column![navbar, body]
             .width(Length::Fill)
             .height(Length::Fill)

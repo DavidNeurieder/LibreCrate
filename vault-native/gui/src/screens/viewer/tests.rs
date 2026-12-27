@@ -417,6 +417,88 @@ fn test_search_no_matches() {
 }
 
 #[test]
+fn test_toggle_reading_mode_saves_and_restores_panels() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+    state.thumbnails_open = true;
+    state.search_results_open = true;
+    state.last_scroll_y = 123.0;
+
+    let task = state.toggle_reading_mode();
+    assert!(state.is_reading_mode());
+    assert!(state.reading_controls_visible());
+    assert!(!state.outline_open);
+    assert!(!state.thumbnails_open);
+    assert!(!state.search_results_open);
+    // Includes scroll-position restore and viewport-size refresh.
+    assert!(task.units() > 0);
+
+    let _ = state.toggle_reading_mode();
+    assert!(!state.is_reading_mode());
+    assert!(!state.reading_controls_visible());
+    assert!(state.outline_open);
+    assert!(state.thumbnails_open);
+    assert!(state.search_results_open);
+}
+
+#[test]
+fn test_reading_controls_auto_hide_and_reappear() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+
+    let _ = state.toggle_reading_mode();
+    assert!(state.reading_controls_visible());
+
+    // Still inside the timeout: controls remain visible.
+    let _ = state.update(Message::ReadingInactivityTick);
+    assert!(state.reading_controls_visible());
+
+    state.last_activity = std::time::Instant::now()
+        - READING_CONTROLS_TIMEOUT
+        - std::time::Duration::from_millis(100);
+    let _ = state.update(Message::ReadingInactivityTick);
+    assert!(!state.reading_controls_visible());
+
+    let _ = state.update(Message::ReadingActivity);
+    assert!(state.reading_controls_visible());
+}
+
+#[test]
+fn test_reading_view_hides_chrome_and_shows_hud() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+
+    let _ = state.toggle_reading_mode();
+    {
+        let mut ui = iced_test::simulator(state.view());
+        assert!(ui.find("Exit fullscreen").is_ok());
+        assert!(ui.find("Page 1/3").is_ok());
+        assert!(ui.find("Open externally").is_err());
+        assert!(ui.find("←").is_err());
+        assert!(ui.find("Contents").is_err());
+    }
+
+    state.reading_controls_visible = false;
+    {
+        let mut ui = iced_test::simulator(state.view());
+        assert!(ui.find("Exit fullscreen").is_err());
+    }
+
+    {
+        let _ = state.toggle_reading_mode();
+    }
+    {
+        let mut ui = iced_test::simulator(state.view());
+        assert!(ui.find("Open externally").is_ok());
+        assert!(ui.find("←").is_ok());
+        assert!(ui.find("Exit fullscreen").is_err());
+    }
+}
+
+#[test]
 fn test_view_toolbar_when_loaded() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "search_3page.pdf");

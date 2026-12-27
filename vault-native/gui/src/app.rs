@@ -944,6 +944,109 @@ mod tests {
         ));
     }
 
+    fn app_with_viewer() -> App {
+        let vault = crate::vault::tests::make_test_vault();
+        let (viewer, _task) = screens::viewer::State::new(
+            vault_native::db::queries::DocumentRow::default(),
+            vault,
+            None,
+        );
+        App {
+            screen: Screen::Viewer(viewer),
+            dnd: dnd::Dnd::new(),
+            dnd_pending: Arc::new(Mutex::new(VecDeque::new())),
+            viewer_cache: VecDeque::new(),
+            config: Config::default(),
+            theme: ThemePreference::System,
+            fullscreen: false,
+            previous_window_mode: None,
+            pending_open: None,
+        }
+    }
+
+    #[test]
+    fn fullscreen_toggle_enters_and_exits_reading_mode() {
+        let mut app = app_with_viewer();
+        let task = update(&mut app, Message::ToggleFullscreen);
+        assert!(app.fullscreen);
+        assert!(task.units() > 0);
+        let Screen::Viewer(viewer) = &app.screen else {
+            panic!("expected viewer");
+        };
+        assert!(viewer.is_reading_mode());
+
+        let _ = update(
+            &mut app,
+            Message::PreviousWindowMode(iced::window::Mode::Windowed),
+        );
+        let _ = update(&mut app, Message::ToggleFullscreen);
+        assert!(!app.fullscreen);
+        assert!(app.previous_window_mode.is_none());
+        let Screen::Viewer(viewer) = &app.screen else {
+            panic!("expected viewer");
+        };
+        assert!(!viewer.is_reading_mode());
+    }
+
+    #[test]
+    fn escape_in_reading_mode_only_exits_reading_mode() {
+        let mut app = app_with_viewer();
+        let _ = update(&mut app, Message::ToggleFullscreen);
+
+        // Escape in reading mode exits reading mode (and the window mode
+        // toggle is applied immediately).
+        let task = update(&mut app, Message::Viewer(screens::viewer::Message::Back));
+        assert!(task.units() > 0);
+        assert!(!app.fullscreen);
+        let Screen::Viewer(viewer) = &app.screen else {
+            panic!("escape should leave the viewer open");
+        };
+        assert!(!viewer.is_reading_mode());
+
+        // A second Escape emits the exit task for the library (the task is
+        // applied by the runtime, so the screen has not switched yet).
+        let task = update(&mut app, Message::Viewer(screens::viewer::Message::Back));
+        assert!(task.units() > 0);
+    }
+
+    #[test]
+    fn focus_search_in_reading_mode_exits_reading_mode() {
+        let mut app = app_with_viewer();
+        let _ = update(&mut app, Message::ToggleFullscreen);
+        let task = update(
+            &mut app,
+            Message::Viewer(screens::viewer::Message::FocusSearch),
+        );
+        assert!(task.units() > 0);
+        let _ = update(&mut app, Message::ToggleFullscreen);
+        assert!(!app.fullscreen);
+        let Screen::Viewer(viewer) = &app.screen else {
+            panic!("expected viewer");
+        };
+        assert!(!viewer.is_reading_mode());
+    }
+
+    #[test]
+    fn reading_activity_handler_reports_mouse_and_keyboard() {
+        use iced::keyboard::key;
+        let mouse = iced::Event::Mouse(iced::mouse::Event::CursorEntered);
+        assert!(matches!(
+            reading_activity_handler(mouse, iced::event::Status::Ignored, wid()),
+            Some(Message::Viewer(screens::viewer::Message::ReadingActivity))
+        ));
+        let key = key_event(
+            iced::keyboard::Key::Named(key::Named::ArrowDown),
+            key::Code::ArrowDown,
+            iced::keyboard::Modifiers::NONE,
+        );
+        assert!(matches!(
+            reading_activity_handler(key, iced::event::Status::Ignored, wid()),
+            Some(Message::Viewer(screens::viewer::Message::ReadingActivity))
+        ));
+        let window = iced::Event::Window(iced::window::Event::Closed);
+        assert!(reading_activity_handler(window, iced::event::Status::Ignored, wid()).is_none());
+    }
+
     #[test]
     fn viewer_shortcuts_map_to_messages() {
         use iced::keyboard::{key, Modifiers};
