@@ -59,6 +59,34 @@ fn borderless_icon_button_style(
     }
 }
 
+/// Single muted metadata line: `TYPE · SIZE · TIME [· PROGRESS]`.
+fn meta_line<'a>(
+    type_label: &'static str,
+    size: String,
+    opened: String,
+    progress: Option<String>,
+) -> iced::widget::Row<'a, library::Message> {
+    let dot = |theme: &iced::Theme| iced::widget::text::Style {
+        color: Some(tokens(theme).text_faint),
+    };
+    let mut line = row![
+        text(type_label).size(11).style(|theme: &iced::Theme| {
+            iced::widget::text::Style {
+                color: Some(tokens(theme).text_muted),
+            }
+        }),
+        text("·").size(11).style(dot),
+        common::muted(size).size(11),
+        text("·").size(11).style(dot),
+        common::muted(opened).size(11),
+    ];
+    if let Some(progress) = progress.filter(|p| !p.is_empty()) {
+        line = line.push(text("·").size(11).style(dot));
+        line = line.push(common::muted(progress.clone()).size(11));
+    }
+    line.spacing(6).align_y(iced::Alignment::Center)
+}
+
 /// A library document card with thumbnail, type badge, metadata and quick actions.
 pub fn view<'a>(
     doc: &'a DocumentRow,
@@ -126,31 +154,13 @@ pub fn view<'a>(
         "Not opened".into()
     };
 
-    let mut meta = column![].spacing(4);
-    meta = meta.push(
-        row![
-            text(badge_label)
-                .size(11)
-                .style(|theme: &iced::Theme| iced::widget::text::Style {
-                    color: Some(tokens(theme).text_muted),
-                }),
-            text(format_file_size(doc.file_size))
-                .size(10)
-                .style(|theme: &iced::Theme| iced::widget::text::Style {
-                    color: Some(tokens(theme).text_faint),
-                }),
-        ]
-        .spacing(6)
-        .align_y(iced::Alignment::Center),
-    );
-    meta =
-        meta.push(
-            text(opened)
-                .size(10)
-                .style(|theme: &iced::Theme| iced::widget::text::Style {
-                    color: Some(tokens(theme).text_muted),
-                }),
-        );
+    let mut meta = column![].spacing(6);
+    meta = meta.push(meta_line(
+        badge_label,
+        format_file_size(doc.file_size),
+        opened,
+        None,
+    ));
     if let Some(progress) = reading_progress(doc) {
         meta = meta.push(common::progress_bar(progress));
     }
@@ -292,12 +302,12 @@ pub fn list_row<'a>(
         thumb,
         column![
             text(&doc.title).size(13),
-            row![
-                common::muted(format_file_size(doc.file_size)).size(11),
-                common::muted(opened).size(11),
-                common::muted(progress).size(11),
-            ]
-            .spacing(12),
+            meta_line(
+                badge_label,
+                format_file_size(doc.file_size),
+                opened,
+                Some(progress),
+            ),
         ]
         .spacing(2)
         .width(Length::Fill),
