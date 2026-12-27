@@ -28,6 +28,10 @@ const SCROLL_ID: &str = "viewer-scroll";
 const SEARCH_INPUT_ID: &str = "viewer-search";
 const THUMBNAIL_WIDTH: i32 = 96;
 const THUMBNAIL_LIMIT: usize = 200;
+/// How long the fullscreen reading HUD stays visible after the last activity.
+pub const READING_CONTROLS_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(2500);
+/// Interval for checking whether the reading HUD should auto-hide.
+pub const READING_TICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 pub struct RenderedPage {
@@ -108,6 +112,9 @@ pub enum Message {
     JumpToSearchResult(usize),
     FocusSearch,
     ToggleFullscreen,
+    ExitReadingMode,
+    ReadingActivity,
+    ReadingInactivityTick,
 }
 
 /// A match rectangle normalised to the page (0.0..=1.0).
@@ -203,6 +210,14 @@ pub struct State {
     thumbnails_loading: bool,
     window_width: f32,
     window_height: f32,
+    /// Immersive fullscreen reading mode (no navbar, toolbar, or side panels).
+    reading_mode: bool,
+    /// Panel visibility saved when entering reading mode, restored on exit.
+    pre_reading_panels: Option<(bool, bool, bool)>,
+    reading_controls_visible: bool,
+    last_activity: std::time::Instant,
+    /// Focus the document search field once reading mode is exited.
+    pending_focus_search: bool,
 }
 
 fn target_width(zoom: f32) -> i32 {
@@ -483,6 +498,11 @@ impl State {
             thumbnails_loading: false,
             window_width: 0.0,
             window_height: 0.0,
+            reading_mode: false,
+            pre_reading_panels: None,
+            reading_controls_visible: false,
+            last_activity: std::time::Instant::now(),
+            pending_focus_search: false,
         }
     }
 
@@ -597,12 +617,92 @@ impl State {
         })
     }
 
+    pub fn is_reading_mode(&self) -> bool {
+        self.reading_mode
+    }
+
+    pub fn reading_controls_visible(&self) -> bool {
+        self.reading_controls_visible
+    }
+
+    /// Enter or leave immersive reading mode.
+    ///
+    /// Side-panel state is saved/restored, and the document scroll position is
+    /// re-applied so the layout change does not jump the reading position.
+    pub fn toggle_reading_mode(&mut self) -> Task<crate::app::Message> {
+        self.reading_mode = !self.reading_mode;
+        let mut tasks: Vec<Task<crate::app::Message>> = Vec::new();
+        if self.reading_mode {
+            self.pre_reading_panels = Some((
+                self.outline_open,
+                self.thumbnails_open,
+                self.search_results_open,
+            ));
+            self.outline_open = false;
+            self.thumbnails_open = false;
+            self.search_results_open = false;
+            self.reading_controls_visible = true;
+            self.last_activity = std::time::Instant::now();
+        } else {
+            if let Some((outline, thumbnails, results)) = self.pre_reading_panels.take() {
+                self.outline_open = outline;
+                self.thumbnails_open = thumbnails;
+                self.search_results_open = results;
+            }
+            if self.pending_focus_search {
+                self.pending_focus_search = false;
+                tasks.push(
+                    iced::widget::operation::focus(iced::widget::Id::new(SEARCH_INPUT_ID))
+                        .map(crate::app::Message::Viewer),
+                );
+            }
+            self.reading_controls_visible = false;
+        }
+        if self.handle.is_some() && self.page_count > 0 {
+            tasks.push(operation::scroll_to(
+                self.scroll_id.clone(),
+                scrollable::AbsoluteOffset {
+                    x: 0.0,
+                    y: self.last_scroll_y,
+                },
+            ));
+        }
+        tasks.push(
+            iced::window::latest()
+                .and_then(iced::window::size)
+                .map(|size| {
+                    crate::app::Message::Viewer(Message::ViewportSize(size.width, size.height))
+                }),
+        );
+        Task::batch(tasks)
+    }
+
     pub fn update(&mut self, message: Message) -> Task<crate::app::Message> {
         match message {
             Message::FocusSearch => {
-                iced::widget::operation::focus(iced::widget::Id::new(SEARCH_INPUT_ID))
+                if self.reading_mode {
+                    self.pending_focus_search = true;
+                    Task::done(crate::app::Message::ToggleFullscreen)
+                } else {
+                    iced::widget::operation::focus(iced::widget::Id::new(SEARCH_INPUT_ID))
+                }
             }
-            Message::ToggleFullscreen => Task::done(crate::app::Message::ToggleFullscreen),
+            Message::ToggleFullscreen | Message::ExitReadingMode => {
+                Task::done(crate::app::Message::ToggleFullscreen)
+            }
+            Message::ReadingActivity => {
+                self.last_activity = std::time::Instant::now();
+                self.reading_controls_visible = true;
+                Task::none()
+            }
+            Message::ReadingInactivityTick => {
+                if self.reading_controls_visible
+                    && self.last_activity.elapsed() >= READING_CONTROLS_TIMEOUT
+                {
+                    self.reading_controls_visible = false;
+                }
+                Task::none()
+            }
             Message::Back => {
                 let vault = self.vault.clone();
                 Task::done(crate::app::Message::Navigate(Navigation::ViewerExit(vault)))
@@ -860,21 +960,27 @@ impl State {
             }
             Message::FitWidth => {
                 if self.window_width > 0.0 {
-                    self.set_zoom_value((self.window_width - 48.0) / BASE_WIDTH)
+                    let horizontal_chrome = if self.reading_mode { 0.0 } else { 48.0 };
+                    self.set_zoom_value((self.window_width - horizontal_chrome) / BASE_WIDTH)
                 } else {
                     Task::none()
                 }
             }
             Message::FitPage => {
                 if self.window_width > 0.0 && self.window_height > 0.0 {
-                    let width_zoom = (self.window_width - 48.0) / BASE_WIDTH;
+                    let (horizontal_chrome, vertical_chrome) = if self.reading_mode {
+                        (0.0, 0.0)
+                    } else {
+                        (48.0, 150.0)
+                    };
+                    let width_zoom = (self.window_width - horizontal_chrome) / BASE_WIDTH;
                     let page_height = self
                         .heights
                         .first()
                         .copied()
                         .flatten()
                         .unwrap_or(self.window_height);
-                    let height_zoom = (self.window_height - 150.0) / page_height.max(1.0);
+                    let height_zoom = (self.window_height - vertical_chrome) / page_height.max(1.0);
                     self.set_zoom_value(width_zoom.min(height_zoom))
                 } else {
                     Task::none()
@@ -1385,6 +1491,9 @@ impl State {
     }
 
     fn viewer(&self) -> Element<'_, Message> {
+        if self.reading_mode {
+            return self.reading_view();
+        }
         let zoom_pct = (self.zoom * 100.0).round() as i64;
         let top_page = (self.page_at_y(self.viewport_y) + 1).min(self.page_count);
         let has_results = !self.search_results.is_empty();
@@ -1494,18 +1603,7 @@ impl State {
             text("").size(12).into()
         };
 
-        let scroll = Scrollable::new(self.pages_view())
-            .id(self.scroll_id.clone())
-            .on_scroll(|vp| {
-                let abs = vp.absolute_offset();
-                Message::ViewportChanged(abs.y, vp.bounds().height)
-            })
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .direction(scrollable::Direction::Both {
-                vertical: scrollable::Scrollbar::default(),
-                horizontal: scrollable::Scrollbar::default(),
-            });
+        let scroll = self.document_scroll();
 
         let mut content_row = Row::new().height(Length::Fill);
         if self.outline_open {
@@ -1535,6 +1633,85 @@ impl State {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+    }
+
+    fn document_scroll(&self) -> Element<'_, Message> {
+        Scrollable::new(self.pages_view())
+            .id(self.scroll_id.clone())
+            .on_scroll(|vp| {
+                let abs = vp.absolute_offset();
+                Message::ViewportChanged(abs.y, vp.bounds().height)
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Both {
+                vertical: scrollable::Scrollbar::default(),
+                horizontal: scrollable::Scrollbar::default(),
+            })
+            .into()
+    }
+
+    /// Immersive reading view: document only, plus an auto-hiding HUD.
+    fn reading_view(&self) -> Element<'_, Message> {
+        let backdrop = Color::from_rgb(0.10, 0.10, 0.11);
+        let top_page = (self.page_at_y(self.viewport_y) + 1).min(self.page_count);
+        let zoom_pct = (self.zoom * 100.0).round() as i64;
+
+        // Reserve a fixed-height slot so showing/hiding the HUD never shifts
+        // the document or changes the scrollable viewport.
+        let hud_slot: Element<'_, Message> = if self.reading_controls_visible {
+            container(
+                row![
+                    text(format!("Page {top_page}/{}", self.page_count))
+                        .size(13)
+                        .color(Color::from_rgb(0.9, 0.9, 0.92)),
+                    Space::new().width(Length::Fill),
+                    common::subtle_button("−").on_press(Message::ZoomOut),
+                    text(format!("{zoom_pct}%"))
+                        .size(12)
+                        .color(Color::from_rgb(0.8, 0.8, 0.84)),
+                    common::subtle_button("+").on_press(Message::ZoomIn),
+                    common::subtle_button("Exit fullscreen").on_press(Message::ExitReadingMode),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            )
+            .width(Length::Fill)
+            .height(Length::Fixed(48.0))
+            .padding(iced::Padding::new(6.0).horizontal(16.0))
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgba(0.06, 0.06, 0.07, 0.9))),
+                border: Border {
+                    color: Color::from_rgba(0.45, 0.45, 0.5, 0.35),
+                    width: 1.0,
+                    radius: crate::theme::radius::MD.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+        } else {
+            Space::new()
+                .width(Length::Fill)
+                .height(Length::Fixed(48.0))
+                .into()
+        };
+
+        let hud_bar = container(hud_slot)
+            .width(Length::Fill)
+            .padding(iced::Padding::new(0.0).horizontal(12.0).top(10.0));
+
+        let document = container(self.document_scroll())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(backdrop)),
+                ..Default::default()
+            });
+
+        column![hud_bar, document]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     fn search_panel(&self) -> Element<'_, Message> {

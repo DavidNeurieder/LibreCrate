@@ -54,6 +54,7 @@ pub enum Message {
     WindowReady(Option<u32>),
     ThemeChanged(ThemePreference),
     ToggleFullscreen,
+    PreviousWindowMode(iced::window::Mode),
     WindowCloseRequested(iced::window::Id),
     ReaderZoomChanged(f32),
     SavedSearchesChanged(Vec<crate::config::SavedSearch>),
@@ -69,6 +70,8 @@ pub struct App {
     pub config: Config,
     pub theme: ThemePreference,
     pub fullscreen: bool,
+    /// Window mode captured just before entering fullscreen reading mode.
+    pub previous_window_mode: Option<iced::window::Mode>,
     /// File passed on the command line, opened once the vault is unlocked.
     pub pending_open: Option<PathBuf>,
 }
@@ -128,6 +131,7 @@ pub fn boot() -> (App, Task<Message>) {
                 config,
                 theme,
                 fullscreen: false,
+                previous_window_mode: None,
                 pending_open,
             },
             {
@@ -152,6 +156,7 @@ pub fn boot() -> (App, Task<Message>) {
                 config,
                 theme,
                 fullscreen: false,
+                previous_window_mode: None,
                 pending_open,
             },
             {
@@ -214,6 +219,11 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::Viewer(msg) => {
             if let Screen::Viewer(ref mut state) = app.screen {
+                // Escape in fullscreen reading mode leaves reading mode first;
+                // only a second Escape exits the viewer back to the library.
+                if matches!(msg, screens::viewer::Message::Back) && state.is_reading_mode() {
+                    return update(app, Message::ToggleFullscreen);
+                }
                 let task = state.update(msg);
                 return task;
             }
@@ -228,12 +238,33 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::ToggleFullscreen => {
             app.fullscreen = !app.fullscreen;
-            let mode = if app.fullscreen {
-                iced::window::Mode::Fullscreen
+            let mut tasks: Vec<Task<Message>> = Vec::new();
+            if let Screen::Viewer(ref mut state) = app.screen {
+                tasks.push(state.toggle_reading_mode());
+            }
+            if app.fullscreen {
+                // Capture the current mode before requesting fullscreen so the
+                // exact previous mode can be restored on exit.
+                let query = iced::window::latest()
+                    .and_then(iced::window::mode)
+                    .map(Message::PreviousWindowMode);
+                let set = iced::window::latest()
+                    .and_then(|id| iced::window::set_mode(id, iced::window::Mode::Fullscreen));
+                tasks.push(query.chain(set));
             } else {
-                iced::window::Mode::Windowed
-            };
-            iced::window::latest().and_then(move |id| iced::window::set_mode(id, mode))
+                let mode = app
+                    .previous_window_mode
+                    .take()
+                    .unwrap_or(iced::window::Mode::Windowed);
+                tasks.push(
+                    iced::window::latest().and_then(move |id| iced::window::set_mode(id, mode)),
+                );
+            }
+            Task::batch(tasks)
+        }
+        Message::PreviousWindowMode(mode) => {
+            app.previous_window_mode = Some(mode);
+            Task::none()
         }
         Message::SavedSearchesChanged(saved) => {
             app.config.saved_searches = saved;
@@ -417,7 +448,7 @@ pub fn subscription(state: &App) -> Subscription<Message> {
         subs.push(iced::event::listen_with(library_keyboard_handler));
     }
 
-    if matches!(&state.screen, Screen::Viewer(_)) {
+    if let Screen::Viewer(viewer) = &state.screen {
         subs.push(iced::event::listen_with(viewer_keyboard_handler));
         subs.push(iced::window::resize_events().map(|(_id, size)| {
             Message::Viewer(screens::viewer::Message::ViewportSize(
@@ -425,6 +456,15 @@ pub fn subscription(state: &App) -> Subscription<Message> {
                 size.height,
             ))
         }));
+        if viewer.is_reading_mode() {
+            subs.push(iced::event::listen_with(reading_activity_handler));
+            if viewer.reading_controls_visible() {
+                subs.push(
+                    iced::time::every(screens::viewer::READING_TICK_INTERVAL)
+                        .map(|_| Message::Viewer(screens::viewer::Message::ReadingInactivityTick)),
+                );
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -489,6 +529,19 @@ fn library_keyboard_handler(
         Some(Message::Library(screens::library::Message::Escape))
     } else {
         None
+    }
+}
+
+fn reading_activity_handler(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(_) | iced::Event::Keyboard(_) => {
+            Some(Message::Viewer(screens::viewer::Message::ReadingActivity))
+        }
+        _ => None,
     }
 }
 
@@ -636,6 +689,7 @@ mod tests {
             config: Config::default(),
             theme: ThemePreference::System,
             fullscreen: false,
+            previous_window_mode: None,
             pending_open: None,
         };
         let task = update(&mut app, Message::Navigate(Navigation::FirstRun));
@@ -837,6 +891,7 @@ mod tests {
             config: Config::default(),
             theme: ThemePreference::System,
             fullscreen: false,
+            previous_window_mode: None,
             pending_open: None,
         };
         let task = update(&mut app, Message::WindowCloseRequested(wid()));
