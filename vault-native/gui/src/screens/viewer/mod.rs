@@ -115,6 +115,7 @@ pub enum Message {
     ExitReadingMode,
     ReadingActivity,
     ReadingInactivityTick,
+    RestoreScroll(f32),
 }
 
 /// A match rectangle normalised to the page (0.0..=1.0).
@@ -625,11 +626,33 @@ impl State {
         self.reading_controls_visible
     }
 
+    fn restore_scroll_task(&self) -> Task<crate::app::Message> {
+        let y = self.last_scroll_y;
+        if self.handle.is_none() || self.page_count == 0 {
+            return Task::none();
+        }
+        let immediate = operation::scroll_to(
+            self.scroll_id.clone(),
+            scrollable::AbsoluteOffset { x: 0.0, y },
+        );
+        // The window fullscreen transition and layout changes can arrive
+        // asynchronously; re-apply the position after they settle.
+        let delayed = Task::perform(
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                y
+            },
+            |y| crate::app::Message::Viewer(Message::RestoreScroll(y)),
+        );
+        Task::batch([immediate, delayed])
+    }
+
     /// Enter or leave immersive reading mode.
     ///
     /// Side-panel state is saved/restored, and the document scroll position is
     /// re-applied so the layout change does not jump the reading position.
     pub fn toggle_reading_mode(&mut self) -> Task<crate::app::Message> {
+        let restore_y = self.last_scroll_y;
         self.reading_mode = !self.reading_mode;
         let mut tasks: Vec<Task<crate::app::Message>> = Vec::new();
         if self.reading_mode {
@@ -659,12 +682,21 @@ impl State {
             self.reading_controls_visible = false;
         }
         if self.handle.is_some() && self.page_count > 0 {
+            self.last_scroll_y = restore_y;
             tasks.push(operation::scroll_to(
                 self.scroll_id.clone(),
                 scrollable::AbsoluteOffset {
                     x: 0.0,
-                    y: self.last_scroll_y,
+                    y: restore_y,
                 },
+            ));
+            // Re-apply after fullscreen/layout settles.
+            tasks.push(Task::perform(
+                async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    restore_y
+                },
+                |y| crate::app::Message::Viewer(Message::RestoreScroll(y)),
             ));
         }
         tasks.push(
@@ -691,8 +723,12 @@ impl State {
                 Task::done(crate::app::Message::ToggleFullscreen)
             }
             Message::ReadingActivity => {
+                let was_visible = self.reading_controls_visible;
                 self.last_activity = std::time::Instant::now();
                 self.reading_controls_visible = true;
+                if !was_visible {
+                    return self.restore_scroll_task();
+                }
                 Task::none()
             }
             Message::ReadingInactivityTick => {
@@ -700,6 +736,17 @@ impl State {
                     && self.last_activity.elapsed() >= READING_CONTROLS_TIMEOUT
                 {
                     self.reading_controls_visible = false;
+                    return self.restore_scroll_task();
+                }
+                Task::none()
+            }
+            Message::RestoreScroll(y) => {
+                if self.handle.is_some() && self.page_count > 0 {
+                    self.last_scroll_y = y;
+                    return operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset { x: 0.0, y },
+                    );
                 }
                 Task::none()
             }
