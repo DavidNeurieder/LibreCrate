@@ -1021,7 +1021,7 @@ impl State {
         let clear_search: Element<'_, Message> = if self.search_query.is_empty() {
             row![].into()
         } else {
-            common::subtle_button("Clear")
+            common::subtle_button("×")
                 .on_press(Message::ClearSearch)
                 .into()
         };

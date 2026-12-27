@@ -91,6 +91,7 @@ pub enum Message {
     ResetZoom,
     SearchChanged(String),
     SearchSubmit,
+    SearchClear,
     SearchNext,
     SearchPrev,
     SearchDone(Result<SearchData, String>),
@@ -759,9 +760,28 @@ impl State {
             Message::SearchChanged(q) => {
                 self.search_query = q;
                 self.search_status = None;
+                if self.search_query.is_empty() {
+                    self.search_results.clear();
+                    self.search_snippets.clear();
+                    self.search_highlights.clear();
+                    self.search_index = 0;
+                    self.search_results_open = false;
+                    self.searching = false;
+                }
                 Task::none()
             }
             Message::SearchSubmit => self.run_search(),
+            Message::SearchClear => {
+                self.search_query.clear();
+                self.search_results.clear();
+                self.search_snippets.clear();
+                self.search_highlights.clear();
+                self.search_index = 0;
+                self.search_results_open = false;
+                self.searching = false;
+                self.search_status = None;
+                Task::none()
+            }
             Message::SearchNext => self.step_search(1),
             Message::SearchPrev => self.step_search(-1),
             Message::SearchDone(Ok(data)) => {
@@ -1381,49 +1401,53 @@ impl State {
                 ..Default::default()
             });
 
-        let toolbar = Row::new()
-            .push(common::subtle_button("-").on_press(Message::ZoomOut))
-            .push(zoom_pill)
-            .push(common::subtle_button("+").on_press(Message::ZoomIn))
-            .push(common::subtle_button("Reset").on_press(Message::ResetZoom))
-            .push(common::subtle_button("Fit width").on_press(Message::FitWidth))
-            .push(common::subtle_button("Fit page").on_press(Message::FitPage))
-            .push(
-                text(format!("Page {top_page}/{count}", count = self.page_count))
-                    .size(12)
-                    .color(Color::from_rgb(0.6, 0.6, 0.65)),
-            )
-            .push(
-                text_input("Page", &self.page_input)
-                    .on_input(Message::PageInputChanged)
-                    .on_submit(Message::PageInputSubmit)
-                    .width(Length::Fixed(60.0)),
-            )
-            .push(common::subtle_button("Go").on_press(Message::PageInputSubmit))
-            .push(Space::new().width(Length::Fill))
-            .push(
-                text_input("Search in this document…", &self.search_query)
-                    .id(iced::widget::Id::new(SEARCH_INPUT_ID))
-                    .on_input(Message::SearchChanged)
-                    .on_submit(Message::SearchSubmit)
-                    .width(Length::Fixed(220.0)),
-            )
-            .push(common::subtle_button("Search").on_press(Message::SearchSubmit))
-            .push(
-                common::subtle_button("↑")
-                    .on_press_maybe(has_results.then_some(Message::SearchPrev)),
-            )
-            .push(
-                common::subtle_button("↓")
-                    .on_press_maybe(has_results.then_some(Message::SearchNext)),
-            )
-            .push(common::subtle_button("Contents").on_press(Message::ToggleOutline))
-            .push(common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails))
-            .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
-            .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
-            .spacing(8)
-            .align_y(iced::Alignment::Center)
-            .width(Length::Fill);
+        let toolbar =
+            Row::new()
+                .push(common::subtle_button("-").on_press(Message::ZoomOut))
+                .push(zoom_pill)
+                .push(common::subtle_button("+").on_press(Message::ZoomIn))
+                .push(common::subtle_button("Reset").on_press(Message::ResetZoom))
+                .push(common::subtle_button("Fit width").on_press(Message::FitWidth))
+                .push(common::subtle_button("Fit page").on_press(Message::FitPage))
+                .push(
+                    text(format!("Page {top_page}/{count}", count = self.page_count))
+                        .size(12)
+                        .color(Color::from_rgb(0.6, 0.6, 0.65)),
+                )
+                .push(
+                    text_input("Page", &self.page_input)
+                        .on_input(Message::PageInputChanged)
+                        .on_submit(Message::PageInputSubmit)
+                        .width(Length::Fixed(60.0)),
+                )
+                .push(common::subtle_button("Go").on_press(Message::PageInputSubmit))
+                .push(Space::new().width(Length::Fill))
+                .push(
+                    text_input("Search in this document…", &self.search_query)
+                        .id(iced::widget::Id::new(SEARCH_INPUT_ID))
+                        .on_input(Message::SearchChanged)
+                        .on_submit(Message::SearchSubmit)
+                        .width(Length::Fixed(220.0)),
+                )
+                .push(common::subtle_button("×").on_press_maybe(
+                    (!self.search_query.is_empty()).then_some(Message::SearchClear),
+                ))
+                .push(common::subtle_button("Search").on_press(Message::SearchSubmit))
+                .push(
+                    common::subtle_button("↑")
+                        .on_press_maybe(has_results.then_some(Message::SearchPrev)),
+                )
+                .push(
+                    common::subtle_button("↓")
+                        .on_press_maybe(has_results.then_some(Message::SearchNext)),
+                )
+                .push(common::subtle_button("Contents").on_press(Message::ToggleOutline))
+                .push(common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails))
+                .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
+                .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
+                .spacing(8)
+                .align_y(iced::Alignment::Center)
+                .width(Length::Fill);
 
         let toolbar_bar =
             common::elevated_bar(toolbar.padding(iced::Padding::new(8.0).left(16.0).right(16.0)));

@@ -517,6 +517,32 @@ fn test_toggle_contents_keeps_scroll_position() {
 }
 
 #[test]
+fn test_search_clear_resets_viewer_search_state() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+    let _ = state.update(Message::SearchChanged("Alpha".into()));
+    let _ = state.update(Message::SearchSubmit);
+    // Simulate search results being present.
+    state.search_results = vec![0, 1];
+    state.search_snippets.insert(0, "Alpha".into());
+    state.search_highlights.insert(0, vec![]);
+    state.search_results_open = true;
+    state.search_status = Some("No matches".into());
+    state.search_index = 1;
+
+    let _ = state.update(Message::SearchClear);
+
+    assert!(state.search_query.is_empty());
+    assert!(state.search_results.is_empty());
+    assert!(state.search_snippets.is_empty());
+    assert!(state.search_highlights.is_empty());
+    assert!(!state.search_results_open);
+    assert!(state.search_status.is_none());
+    assert_eq!(state.search_index, 0);
+}
+
+#[test]
 fn test_cached_reopen_keeps_position() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "search_3page.pdf");
