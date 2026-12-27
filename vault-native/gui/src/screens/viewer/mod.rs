@@ -1538,15 +1538,19 @@ impl State {
     }
 
     fn search_panel(&self) -> Element<'_, Message> {
-        let mut list = Column::new().spacing(4).padding(10);
-        list = list.push(
+        let header = container(
             row![
                 text("Results").size(12),
                 text("").width(Length::Fill),
                 common::subtle_button("×").on_press(Message::ToggleSearchResults),
             ]
             .align_y(iced::Alignment::Center),
-        );
+        )
+        .padding(iced::Padding::new(10.0).left(10.0).right(10.0).bottom(6.0));
+
+        let mut list = Column::new()
+            .spacing(4)
+            .padding(iced::Padding::new(0.0).left(10.0).right(10.0).bottom(10.0));
         for (index, page) in self.search_results.iter().enumerate() {
             let active = index == self.search_index;
             let snippet = self.search_snippets.get(page).cloned().unwrap_or_default();
@@ -1566,7 +1570,7 @@ impl State {
             );
         }
 
-        container(scrollable(list))
+        container(column![header, scrollable(list).height(Length::Fill)])
             .width(Length::Fixed(220.0))
             .height(Length::Fill)
             .style(common::sidebar_style())
