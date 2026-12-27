@@ -1578,51 +1578,98 @@ impl State {
     }
 
     fn thumbnail_panel(&self) -> Element<'_, Message> {
-        let mut list = Column::new().spacing(6).padding(10);
-        if self.thumbnails_loading {
+        let mut list = Column::new().spacing(10).padding(10);
+        if self.thumbnails_loading && self.thumbnail_pages.is_empty() {
             list = list.push(text("Rendering thumbnails…").size(11));
         }
         for index in 0..self.page_count.min(THUMBNAIL_LIMIT) {
             let current = index == self.current_page;
-            let content: Element<'_, Message> = match self.thumbnail_pages.get(&index) {
-                Some(handle) => image::Image::new(handle.clone())
-                    .width(Length::Fixed(100.0))
-                    .into(),
-                None => container(text(format!("{}", index + 1)).size(11))
-                    .width(Length::Fixed(100.0))
-                    .height(Length::Fixed(130.0))
+            let page_preview: Element<'_, Message> = match self.thumbnail_pages.get(&index) {
+                Some(handle) => container(
+                    image::Image::new(handle.clone())
+                        .content_fit(iced::ContentFit::Contain)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                )
+                .width(Length::Fixed(120.0))
+                .height(Length::Fixed(160.0))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .style(|theme: &iced::Theme| {
+                    let t = tokens(theme);
+                    container::Style {
+                        background: Some(iced::Background::Color(t.card)),
+                        border: iced::Border {
+                            color: t.border,
+                            width: 1.0,
+                            radius: crate::theme::radius::SM.into(),
+                        },
+                        ..Default::default()
+                    }
+                })
+                .into(),
+                None => container(text(format!("{}", index + 1)).size(12))
+                    .width(Length::Fixed(120.0))
+                    .height(Length::Fixed(160.0))
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
                     .style(common::card_style())
                     .into(),
             };
-            list = list.push(
-                button(
-                    column![content, text(format!("{}", index + 1)).size(10)]
-                        .spacing(2)
-                        .align_x(iced::Alignment::Center),
-                )
-                .padding(2)
-                .style(move |theme: &iced::Theme, _status| button::Style {
-                    background: None,
-                    text_color: tokens(theme).text_muted,
-                    border: iced::Border {
-                        color: if current {
+
+            let label =
+                text(format!("{}", index + 1))
+                    .size(11)
+                    .style(move |theme: &iced::Theme| iced::widget::text::Style {
+                        color: Some(if current {
                             tokens(theme).accent
                         } else {
-                            iced::Color::TRANSPARENT
+                            tokens(theme).text_muted
+                        }),
+                    });
+
+            list = list.push(
+                button(
+                    column![page_preview, label]
+                        .spacing(6)
+                        .align_x(iced::Alignment::Center),
+                )
+                .padding(6)
+                .style(move |theme: &iced::Theme, status| {
+                    let t = tokens(theme);
+                    let border_color = if current {
+                        t.accent
+                    } else if matches!(status, button::Status::Hovered) {
+                        t.border_strong
+                    } else {
+                        iced::Color::TRANSPARENT
+                    };
+                    button::Style {
+                        background: if current {
+                            Some(iced::Background::Color(iced::Color {
+                                a: 0.12,
+                                ..t.accent
+                            }))
+                        } else if matches!(status, button::Status::Hovered) {
+                            Some(iced::Background::Color(t.surface_raised))
+                        } else {
+                            None
                         },
-                        width: 2.0,
-                        radius: crate::theme::radius::SM.into(),
-                    },
-                    ..Default::default()
+                        text_color: t.text_muted,
+                        border: iced::Border {
+                            color: border_color,
+                            width: if current { 2.0 } else { 1.0 },
+                            radius: crate::theme::radius::SM.into(),
+                        },
+                        ..Default::default()
+                    }
                 })
                 .on_press(Message::JumpToOutlinePage(index)),
             );
         }
 
         container(scrollable(list))
-            .width(Length::Fixed(140.0))
+            .width(Length::Fixed(170.0))
             .height(Length::Fill)
             .style(common::sidebar_style())
             .into()

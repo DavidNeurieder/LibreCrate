@@ -47,10 +47,22 @@ pub fn view<'a>(
     selected: bool,
 ) -> Element<'a, library::Message> {
     let thumb_element: Element<'a, library::Message> = if let Some(handle) = thumbnail {
-        image::Image::new(handle.clone())
-            .width(Length::Fill)
-            .height(120)
-            .into()
+        container(
+            image::Image::new(handle.clone())
+                .content_fit(iced::ContentFit::Cover)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(160)
+        .style(|_| container::Style {
+            border: iced::Border {
+                radius: radius::SM.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
     } else {
         let (label, color) = mime_badge(&doc.mime_type);
         container(
@@ -61,7 +73,7 @@ pub fn view<'a>(
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .width(Length::Fill)
-        .height(120)
+        .height(160)
         .style(move |theme| {
             let t = tokens(theme);
             container::Style {
@@ -71,6 +83,10 @@ pub fn view<'a>(
                     b: color.b * if t.is_dark { 0.35 } else { 0.8 },
                     a: 1.0,
                 })),
+                border: iced::Border {
+                    radius: radius::SM.into(),
+                    ..Default::default()
+                },
                 ..Default::default()
             }
         })
