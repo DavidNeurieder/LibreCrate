@@ -1018,22 +1018,43 @@ impl State {
         );
         let title_bar = common::navbar("LibreCrate", Some(subtitle), None);
 
-        let clear_search: Element<'_, Message> = if self.search_query.is_empty() {
-            row![].into()
-        } else {
-            common::subtle_button("×")
-                .on_press(Message::ClearSearch)
-                .into()
+        let search_field: Element<'_, Message> = {
+            let input = text_input("Search documents...", &self.search_query)
+                .id(iced::widget::Id::new(SEARCH_INPUT_ID))
+                .on_input(Message::SearchChanged)
+                .on_submit(Message::Search)
+                .padding(iced::Padding {
+                    top: 5.0,
+                    right: if self.search_query.is_empty() {
+                        10.0
+                    } else {
+                        34.0
+                    },
+                    bottom: 5.0,
+                    left: 10.0,
+                })
+                .width(Length::Fill);
+            if self.search_query.is_empty() {
+                input.into()
+            } else {
+                let clear = container(
+                    button(text("×").size(14))
+                        .padding(iced::Padding::new(2.0).horizontal(8.0))
+                        .style(common::subtle_button_style)
+                        .on_press(Message::ClearSearch),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Right)
+                .align_y(iced::alignment::Vertical::Center)
+                .padding(iced::Padding::new(0.0).right(4.0));
+                iced::widget::stack![input, clear].into()
+            }
         };
 
         let toolbar = common::elevated_bar(
             row![
-                text_input("Search documents...", &self.search_query)
-                    .id(iced::widget::Id::new(SEARCH_INPUT_ID))
-                    .on_input(Message::SearchChanged)
-                    .on_submit(Message::Search)
-                    .width(Length::Fill),
-                clear_search,
+                search_field,
                 if self.search_query.trim().is_empty() {
                     row![].into()
                 } else {

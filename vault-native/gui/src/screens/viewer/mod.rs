@@ -1401,53 +1401,77 @@ impl State {
                 ..Default::default()
             });
 
-        let toolbar =
-            Row::new()
-                .push(common::subtle_button("-").on_press(Message::ZoomOut))
-                .push(zoom_pill)
-                .push(common::subtle_button("+").on_press(Message::ZoomIn))
-                .push(common::subtle_button("Reset").on_press(Message::ResetZoom))
-                .push(common::subtle_button("Fit width").on_press(Message::FitWidth))
-                .push(common::subtle_button("Fit page").on_press(Message::FitPage))
-                .push(
-                    text(format!("Page {top_page}/{count}", count = self.page_count))
-                        .size(12)
-                        .color(Color::from_rgb(0.6, 0.6, 0.65)),
+        let search_field: Element<'_, Message> = {
+            let input = text_input("Search in this document…", &self.search_query)
+                .id(iced::widget::Id::new(SEARCH_INPUT_ID))
+                .on_input(Message::SearchChanged)
+                .on_submit(Message::SearchSubmit)
+                .padding(iced::Padding {
+                    top: 5.0,
+                    right: if self.search_query.is_empty() {
+                        10.0
+                    } else {
+                        34.0
+                    },
+                    bottom: 5.0,
+                    left: 10.0,
+                })
+                .width(Length::Fixed(220.0));
+            if self.search_query.is_empty() {
+                input.into()
+            } else {
+                let clear = container(
+                    button(text("×").size(14))
+                        .padding(iced::Padding::new(2.0).horizontal(8.0))
+                        .style(common::subtle_button_style)
+                        .on_press(Message::SearchClear),
                 )
-                .push(
-                    text_input("Page", &self.page_input)
-                        .on_input(Message::PageInputChanged)
-                        .on_submit(Message::PageInputSubmit)
-                        .width(Length::Fixed(60.0)),
-                )
-                .push(common::subtle_button("Go").on_press(Message::PageInputSubmit))
-                .push(Space::new().width(Length::Fill))
-                .push(
-                    text_input("Search in this document…", &self.search_query)
-                        .id(iced::widget::Id::new(SEARCH_INPUT_ID))
-                        .on_input(Message::SearchChanged)
-                        .on_submit(Message::SearchSubmit)
-                        .width(Length::Fixed(220.0)),
-                )
-                .push(common::subtle_button("×").on_press_maybe(
-                    (!self.search_query.is_empty()).then_some(Message::SearchClear),
-                ))
-                .push(common::subtle_button("Search").on_press(Message::SearchSubmit))
-                .push(
-                    common::subtle_button("↑")
-                        .on_press_maybe(has_results.then_some(Message::SearchPrev)),
-                )
-                .push(
-                    common::subtle_button("↓")
-                        .on_press_maybe(has_results.then_some(Message::SearchNext)),
-                )
-                .push(common::subtle_button("Contents").on_press(Message::ToggleOutline))
-                .push(common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails))
-                .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
-                .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
-                .spacing(8)
-                .align_y(iced::Alignment::Center)
-                .width(Length::Fill);
+                .width(Length::Fixed(220.0))
+                .height(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Right)
+                .align_y(iced::alignment::Vertical::Center)
+                .padding(iced::Padding::new(0.0).right(4.0));
+                iced::widget::stack![input, clear].into()
+            }
+        };
+
+        let toolbar = Row::new()
+            .push(common::subtle_button("-").on_press(Message::ZoomOut))
+            .push(zoom_pill)
+            .push(common::subtle_button("+").on_press(Message::ZoomIn))
+            .push(common::subtle_button("Reset").on_press(Message::ResetZoom))
+            .push(common::subtle_button("Fit width").on_press(Message::FitWidth))
+            .push(common::subtle_button("Fit page").on_press(Message::FitPage))
+            .push(
+                text(format!("Page {top_page}/{count}", count = self.page_count))
+                    .size(12)
+                    .color(Color::from_rgb(0.6, 0.6, 0.65)),
+            )
+            .push(
+                text_input("Page", &self.page_input)
+                    .on_input(Message::PageInputChanged)
+                    .on_submit(Message::PageInputSubmit)
+                    .width(Length::Fixed(60.0)),
+            )
+            .push(common::subtle_button("Go").on_press(Message::PageInputSubmit))
+            .push(Space::new().width(Length::Fill))
+            .push(search_field)
+            .push(common::subtle_button("Search").on_press(Message::SearchSubmit))
+            .push(
+                common::subtle_button("↑")
+                    .on_press_maybe(has_results.then_some(Message::SearchPrev)),
+            )
+            .push(
+                common::subtle_button("↓")
+                    .on_press_maybe(has_results.then_some(Message::SearchNext)),
+            )
+            .push(common::subtle_button("Contents").on_press(Message::ToggleOutline))
+            .push(common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails))
+            .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
+            .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
+            .spacing(8)
+            .align_y(iced::Alignment::Center)
+            .width(Length::Fill);
 
         let toolbar_bar =
             common::elevated_bar(toolbar.padding(iced::Padding::new(8.0).left(16.0).right(16.0)));
