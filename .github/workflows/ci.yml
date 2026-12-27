@@ -75,6 +75,113 @@ jobs:
         run: cargo build --manifest-path vault-native/Cargo.toml -p librecrate -p librecrate-gui --release
 
   # -------------------------------------------------------------------------
+  # Windows GUI: native MSVC build of the Iced GUI (OpenSSL vendored by
+  # rusqlite/SQLCipher needs Perl and NASM on Windows).
+  # -------------------------------------------------------------------------
+  rust-gui-windows:
+    name: Windows GUI (fmt, clippy -D warnings, tests, release build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vault-native
+          # C dependency builds are slow on Windows; don't discard the cache
+          # when a later packaging step fails.
+          cache-on-failure: true
+      - name: Ensure Perl and NASM for vendored OpenSSL
+        shell: pwsh
+        run: |
+          if (-not (Get-Command perl -ErrorAction SilentlyContinue)) {
+            choco install strawberryperl --no-progress -y
+            Add-Content $env:GITHUB_PATH "$env:ProgramFiles\Strawberry Perl\perl\bin"
+          }
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --no-progress -y
+          }
+          perl --version
+          nasm --version
+      - name: Formatting (librecrate-gui)
+        run: cargo fmt --manifest-path vault-native/Cargo.toml -p librecrate-gui -- --check
+      - name: Clippy GUI (deny warnings)
+        run: cargo clippy --manifest-path vault-native/Cargo.toml -p librecrate-gui --all-targets -- -D warnings
+      - name: Test GUI
+        run: cargo test --manifest-path vault-native/Cargo.toml -p librecrate-gui
+      - name: Build GUI + CLI (release)
+        run: cargo build --manifest-path vault-native/Cargo.toml -p librecrate-gui -p librecrate --release
+      - name: Ensure NSIS for the Windows installer
+        shell: pwsh
+        run: |
+          $nsis = @(
+            (Get-Command makensis -ErrorAction SilentlyContinue).Source,
+            "$env:ProgramFiles (x86)\NSIS\makensis.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $nsis) {
+            choco install nsis --no-progress -y
+            $nsis = "$env:ProgramFiles (x86)\NSIS\makensis.exe"
+          }
+          if (-not (Test-Path $nsis)) { throw "makensis not found: $nsis" }
+          $nsis
+      - name: Package portable zip + installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path vault-native/gui/Cargo.toml -Pattern '^version = "(.*)"' |
+            Select-Object -First 1).Matches[0].Groups[1].Value
+          .\packaging\windows\package-windows.ps1 `
+            -GuiExe vault-native\target\release\librecrate-gui.exe `
+            -CliExe vault-native\target\release\librecrate.exe `
+            -Version $version `
+            -OutDir out\releases
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: librecrate-windows
+          path: |
+            out/releases/librecrate-windows-x86_64.zip
+            out/releases/librecrate-*-setup.exe
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # macOS GUI: native Apple build of the Iced GUI. Iced's default x11/wayland
+  # feature deps are target-gated in winit, so no extra setup is needed.
+  # -------------------------------------------------------------------------
+  rust-gui-macos:
+    name: macOS GUI (fmt, clippy -D warnings, tests, release build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vault-native
+          cache-on-failure: true
+      - name: Ensure Perl (for vendored OpenSSL)
+        run: |
+          if ! command -v perl >/dev/null 2>&1; then
+            brew install perl
+          fi
+          perl --version
+      - name: Formatting (librecrate-gui)
+        run: cargo fmt --manifest-path vault-native/Cargo.toml -p librecrate-gui -- --check
+      - name: Clippy GUI (deny warnings)
+        run: cargo clippy --manifest-path vault-native/Cargo.toml -p librecrate-gui --all-targets -- -D warnings
+      - name: Test GUI
+        run: cargo test --manifest-path vault-native/Cargo.toml -p librecrate-gui
+      - name: Build GUI + CLI (release)
+        run: cargo build --manifest-path vault-native/Cargo.toml -p librecrate-gui -p librecrate --release
+      - name: Upload macOS GUI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: librecrate-gui-macos
+          path: vault-native/target/release/librecrate-gui
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
   # Coverage baseline for the Rust workspace. Uploaded as an LCOV artifact;
   # deliberately no hard threshold yet so unrelated churn cannot fail CI.
   # -------------------------------------------------------------------------

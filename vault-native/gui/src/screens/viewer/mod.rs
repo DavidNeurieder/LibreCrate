@@ -91,6 +91,7 @@ pub enum Message {
     ResetZoom,
     SearchChanged(String),
     SearchSubmit,
+    SearchClear,
     SearchNext,
     SearchPrev,
     SearchDone(Result<SearchData, String>),
@@ -242,6 +243,11 @@ fn type_label(mime: &str) -> String {
     } else {
         "Document".into()
     }
+}
+
+/// Documents with an outline (PDF, EPUB) open their contents panel by default.
+fn outline_capability(doc: &DocumentRow) -> bool {
+    doc.mime_type.contains("pdf") || doc.mime_type.contains("epub")
 }
 
 fn subtitle_for(doc: &DocumentRow, page_count: usize) -> String {
@@ -430,6 +436,7 @@ impl State {
                 }
             }
         }
+        let outline_open = outline_capability(&doc);
         Self {
             vault,
             doc,
@@ -470,7 +477,7 @@ impl State {
             search_results_open: false,
             page_input: String::new(),
             outline: Vec::new(),
-            outline_open: false,
+            outline_open,
             thumbnail_pages: HashMap::new(),
             thumbnails_open: false,
             thumbnails_loading: false,
@@ -531,7 +538,11 @@ impl State {
         state.current_page = page;
         state.last_persisted_page = page;
         state.viewport_y = jump_page.map(|_| 0.0).unwrap_or(cached.scroll_y);
-        let task = state.jump_to(page, offset);
+        let mut tasks = vec![state.jump_to(page, offset)];
+        if let Some(task) = state.outline_load_task() {
+            tasks.push(task);
+        }
+        let task = Task::batch(tasks);
         (state, task)
     }
 
@@ -647,6 +658,9 @@ impl State {
                     self.last_persisted_page = page;
                     tasks.push(self.jump_to(page, jump.offset_within_page));
                 }
+                if let Some(task) = self.outline_load_task() {
+                    tasks.push(task);
+                }
                 if tasks.len() == 1 {
                     tasks.remove(0)
                 } else {
@@ -746,9 +760,28 @@ impl State {
             Message::SearchChanged(q) => {
                 self.search_query = q;
                 self.search_status = None;
+                if self.search_query.is_empty() {
+                    self.search_results.clear();
+                    self.search_snippets.clear();
+                    self.search_highlights.clear();
+                    self.search_index = 0;
+                    self.search_results_open = false;
+                    self.searching = false;
+                }
                 Task::none()
             }
             Message::SearchSubmit => self.run_search(),
+            Message::SearchClear => {
+                self.search_query.clear();
+                self.search_results.clear();
+                self.search_snippets.clear();
+                self.search_highlights.clear();
+                self.search_index = 0;
+                self.search_results_open = false;
+                self.searching = false;
+                self.search_status = None;
+                Task::none()
+            }
             Message::SearchNext => self.step_search(1),
             Message::SearchPrev => self.step_search(-1),
             Message::SearchDone(Ok(data)) => {
@@ -771,6 +804,17 @@ impl State {
             }
             Message::ToggleSearchResults => {
                 self.search_results_open = !self.search_results_open;
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    return operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    );
+                }
                 Task::none()
             }
             Message::JumpToSearchResult(index) => {
@@ -838,22 +882,28 @@ impl State {
             }
             Message::ToggleOutline => {
                 self.outline_open = !self.outline_open;
-                if self.outline_open && self.outline.is_empty() {
-                    if let Some(handle) = &self.handle {
-                        let handle = handle.clone();
-                        return Task::perform(
-                            async move {
-                                tokio::task::spawn_blocking(move || {
-                                    handle.outline().map_err(|e| e.to_string())
-                                })
-                                .await
-                                .unwrap_or_else(|e| Err(e.to_string()))
-                            },
-                            |res| crate::app::Message::Viewer(Message::OutlineLoaded(res)),
-                        );
+                let mut tasks: Vec<Task<crate::app::Message>> = Vec::new();
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    tasks.push(operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    ));
+                }
+                if self.outline_open {
+                    if let Some(task) = self.outline_load_task() {
+                        tasks.push(task);
                     }
                 }
-                Task::none()
+                match tasks.len() {
+                    0 => Task::none(),
+                    1 => tasks.remove(0),
+                    _ => Task::batch(tasks),
+                }
             }
             Message::OutlineLoaded(Ok(entries)) => {
                 self.outline = entries;
@@ -866,22 +916,41 @@ impl State {
             }
             Message::ToggleThumbnails => {
                 self.thumbnails_open = !self.thumbnails_open;
-                if !self.thumbnails_open || !self.thumbnail_pages.is_empty() {
-                    return Task::none();
+                let mut tasks: Vec<Task<crate::app::Message>> = Vec::new();
+                // Keep the document at the same position when the side panel
+                // layout changes.
+                if self.handle.is_some() && self.page_count > 0 {
+                    tasks.push(operation::scroll_to(
+                        self.scroll_id.clone(),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: self.last_scroll_y,
+                        },
+                    ));
                 }
-                let Some(handle) = self.handle.clone() else {
-                    return Task::none();
-                };
-                self.thumbnails_loading = true;
-                let count = self.page_count.min(THUMBNAIL_LIMIT);
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || render_thumbnail_batch(&handle, count))
-                            .await
-                            .unwrap_or_default()
-                    },
-                    |rendered| crate::app::Message::Viewer(Message::ThumbnailsRendered(rendered)),
-                )
+                if self.thumbnails_open && self.thumbnail_pages.is_empty() {
+                    if let Some(handle) = self.handle.clone() {
+                        self.thumbnails_loading = true;
+                        let count = self.page_count.min(THUMBNAIL_LIMIT);
+                        tasks.push(Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    render_thumbnail_batch(&handle, count)
+                                })
+                                .await
+                                .unwrap_or_default()
+                            },
+                            |rendered| {
+                                crate::app::Message::Viewer(Message::ThumbnailsRendered(rendered))
+                            },
+                        ));
+                    }
+                }
+                match tasks.len() {
+                    0 => Task::none(),
+                    1 => tasks.remove(0),
+                    _ => Task::batch(tasks),
+                }
             }
             Message::ThumbnailsRendered(rendered) => {
                 self.thumbnails_loading = false;
@@ -1150,6 +1219,23 @@ impl State {
         }
     }
 
+    /// Task that loads the document outline when the contents panel is open
+    /// but the outline has not been loaded yet.
+    fn outline_load_task(&self) -> Option<Task<crate::app::Message>> {
+        if !self.outline_open || !self.outline.is_empty() {
+            return None;
+        }
+        let handle = self.handle.clone()?;
+        Some(Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || handle.outline().map_err(|e| e.to_string()))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            |res| crate::app::Message::Viewer(Message::OutlineLoaded(res)),
+        ))
+    }
+
     fn set_zoom(&mut self, index: usize) -> Task<crate::app::Message> {
         let idx = index.min(ZOOM_STEPS.len() - 1);
         self.set_zoom_value(ZOOM_STEPS[idx])
@@ -1315,6 +1401,40 @@ impl State {
                 ..Default::default()
             });
 
+        let search_field: Element<'_, Message> = {
+            let input = text_input("Search in this document…", &self.search_query)
+                .id(iced::widget::Id::new(SEARCH_INPUT_ID))
+                .on_input(Message::SearchChanged)
+                .on_submit(Message::SearchSubmit)
+                .padding(iced::Padding {
+                    top: 5.0,
+                    right: if self.search_query.is_empty() {
+                        10.0
+                    } else {
+                        34.0
+                    },
+                    bottom: 5.0,
+                    left: 10.0,
+                })
+                .width(Length::Fixed(220.0));
+            if self.search_query.is_empty() {
+                input.into()
+            } else {
+                let clear = container(
+                    button(text("×").size(14))
+                        .padding(iced::Padding::new(2.0).horizontal(8.0))
+                        .style(common::subtle_button_style)
+                        .on_press(Message::SearchClear),
+                )
+                .width(Length::Fixed(220.0))
+                .height(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Right)
+                .align_y(iced::alignment::Vertical::Center)
+                .padding(iced::Padding::new(0.0).right(4.0));
+                iced::widget::stack![input, clear].into()
+            }
+        };
+
         let toolbar = Row::new()
             .push(common::subtle_button("-").on_press(Message::ZoomOut))
             .push(zoom_pill)
@@ -1335,13 +1455,7 @@ impl State {
             )
             .push(common::subtle_button("Go").on_press(Message::PageInputSubmit))
             .push(Space::new().width(Length::Fill))
-            .push(
-                text_input("Search in this document…", &self.search_query)
-                    .id(iced::widget::Id::new(SEARCH_INPUT_ID))
-                    .on_input(Message::SearchChanged)
-                    .on_submit(Message::SearchSubmit)
-                    .width(Length::Fixed(220.0)),
-            )
+            .push(search_field)
             .push(common::subtle_button("Search").on_press(Message::SearchSubmit))
             .push(
                 common::subtle_button("↑")
@@ -1424,15 +1538,19 @@ impl State {
     }
 
     fn search_panel(&self) -> Element<'_, Message> {
-        let mut list = Column::new().spacing(4).padding(10);
-        list = list.push(
+        let header = container(
             row![
                 text("Results").size(12),
                 text("").width(Length::Fill),
                 common::subtle_button("×").on_press(Message::ToggleSearchResults),
             ]
             .align_y(iced::Alignment::Center),
-        );
+        )
+        .padding(iced::Padding::new(10.0).left(10.0).right(10.0).bottom(6.0));
+
+        let mut list = Column::new()
+            .spacing(4)
+            .padding(iced::Padding::new(0.0).left(10.0).right(10.0).bottom(10.0));
         for (index, page) in self.search_results.iter().enumerate() {
             let active = index == self.search_index;
             let snippet = self.search_snippets.get(page).cloned().unwrap_or_default();
@@ -1452,7 +1570,7 @@ impl State {
             );
         }
 
-        container(scrollable(list))
+        container(column![header, scrollable(list).height(Length::Fill)])
             .width(Length::Fixed(220.0))
             .height(Length::Fill)
             .style(common::sidebar_style())
@@ -1460,51 +1578,98 @@ impl State {
     }
 
     fn thumbnail_panel(&self) -> Element<'_, Message> {
-        let mut list = Column::new().spacing(6).padding(10);
-        if self.thumbnails_loading {
+        let mut list = Column::new().spacing(10).padding(10);
+        if self.thumbnails_loading && self.thumbnail_pages.is_empty() {
             list = list.push(text("Rendering thumbnails…").size(11));
         }
         for index in 0..self.page_count.min(THUMBNAIL_LIMIT) {
             let current = index == self.current_page;
-            let content: Element<'_, Message> = match self.thumbnail_pages.get(&index) {
-                Some(handle) => image::Image::new(handle.clone())
-                    .width(Length::Fixed(100.0))
-                    .into(),
-                None => container(text(format!("{}", index + 1)).size(11))
-                    .width(Length::Fixed(100.0))
-                    .height(Length::Fixed(130.0))
+            let page_preview: Element<'_, Message> = match self.thumbnail_pages.get(&index) {
+                Some(handle) => container(
+                    image::Image::new(handle.clone())
+                        .content_fit(iced::ContentFit::Contain)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                )
+                .width(Length::Fixed(120.0))
+                .height(Length::Fixed(160.0))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .style(|theme: &iced::Theme| {
+                    let t = tokens(theme);
+                    container::Style {
+                        background: Some(iced::Background::Color(t.card)),
+                        border: iced::Border {
+                            color: t.border,
+                            width: 1.0,
+                            radius: crate::theme::radius::SM.into(),
+                        },
+                        ..Default::default()
+                    }
+                })
+                .into(),
+                None => container(text(format!("{}", index + 1)).size(12))
+                    .width(Length::Fixed(120.0))
+                    .height(Length::Fixed(160.0))
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
                     .style(common::card_style())
                     .into(),
             };
-            list = list.push(
-                button(
-                    column![content, text(format!("{}", index + 1)).size(10)]
-                        .spacing(2)
-                        .align_x(iced::Alignment::Center),
-                )
-                .padding(2)
-                .style(move |theme: &iced::Theme, _status| button::Style {
-                    background: None,
-                    text_color: tokens(theme).text_muted,
-                    border: iced::Border {
-                        color: if current {
+
+            let label =
+                text(format!("{}", index + 1))
+                    .size(11)
+                    .style(move |theme: &iced::Theme| iced::widget::text::Style {
+                        color: Some(if current {
                             tokens(theme).accent
                         } else {
-                            iced::Color::TRANSPARENT
+                            tokens(theme).text_muted
+                        }),
+                    });
+
+            list = list.push(
+                button(
+                    column![page_preview, label]
+                        .spacing(6)
+                        .align_x(iced::Alignment::Center),
+                )
+                .padding(6)
+                .style(move |theme: &iced::Theme, status| {
+                    let t = tokens(theme);
+                    let border_color = if current {
+                        t.accent
+                    } else if matches!(status, button::Status::Hovered) {
+                        t.border_strong
+                    } else {
+                        iced::Color::TRANSPARENT
+                    };
+                    button::Style {
+                        background: if current {
+                            Some(iced::Background::Color(iced::Color {
+                                a: 0.12,
+                                ..t.accent
+                            }))
+                        } else if matches!(status, button::Status::Hovered) {
+                            Some(iced::Background::Color(t.surface_raised))
+                        } else {
+                            None
                         },
-                        width: 2.0,
-                        radius: crate::theme::radius::SM.into(),
-                    },
-                    ..Default::default()
+                        text_color: t.text_muted,
+                        border: iced::Border {
+                            color: border_color,
+                            width: if current { 2.0 } else { 1.0 },
+                            radius: crate::theme::radius::SM.into(),
+                        },
+                        ..Default::default()
+                    }
                 })
                 .on_press(Message::JumpToOutlinePage(index)),
             );
         }
 
         container(scrollable(list))
-            .width(Length::Fixed(140.0))
+            .width(Length::Fixed(170.0))
             .height(Length::Fill)
             .style(common::sidebar_style())
             .into()

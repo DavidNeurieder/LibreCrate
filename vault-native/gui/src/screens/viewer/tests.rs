@@ -494,6 +494,55 @@ fn test_position_round_trip_via_db_and_restore() {
 }
 
 #[test]
+fn test_toggle_contents_keeps_scroll_position() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+    assert!(state.outline_open); // PDF opens contents by default
+
+    let y1 = state.exact_offset_of(1) + 42.0;
+    let _ = state.update(Message::ViewportChanged(y1, 600.0));
+    let before = state.last_scroll_y;
+    assert!(before > 0.0);
+
+    // Close contents panel — position should not change.
+    let _ = state.update(Message::ToggleOutline);
+    assert!(!state.outline_open);
+    assert!((state.last_scroll_y - before).abs() < 1e-3);
+
+    // Open contents panel again — position should still not change.
+    let _ = state.update(Message::ToggleOutline);
+    assert!(state.outline_open);
+    assert!((state.last_scroll_y - before).abs() < 1e-3);
+}
+
+#[test]
+fn test_search_clear_resets_viewer_search_state() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let doc = import_sample(&vault, "search_3page.pdf");
+    let mut state = loaded_state(&vault, doc);
+    let _ = state.update(Message::SearchChanged("Alpha".into()));
+    let _ = state.update(Message::SearchSubmit);
+    // Simulate search results being present.
+    state.search_results = vec![0, 1];
+    state.search_snippets.insert(0, "Alpha".into());
+    state.search_highlights.insert(0, vec![]);
+    state.search_results_open = true;
+    state.search_status = Some("No matches".into());
+    state.search_index = 1;
+
+    let _ = state.update(Message::SearchClear);
+
+    assert!(state.search_query.is_empty());
+    assert!(state.search_results.is_empty());
+    assert!(state.search_snippets.is_empty());
+    assert!(state.search_highlights.is_empty());
+    assert!(!state.search_results_open);
+    assert!(state.search_status.is_none());
+    assert_eq!(state.search_index, 0);
+}
+
+#[test]
 fn test_cached_reopen_keeps_position() {
     let (vault, _dir) = make_test_vault_with_dir();
     let doc = import_sample(&vault, "search_3page.pdf");
@@ -935,7 +984,7 @@ fn test_outline_toggle_and_load() {
     let doc = import_sample(&vault, "search_3page.pdf");
     let mut state = loaded_state(&vault, doc);
 
-    let _ = state.update(Message::ToggleOutline);
+    // PDF docs open the outline panel by default.
     assert!(state.outline_open);
 
     let _ = state.update(Message::OutlineLoaded(Ok(vec![PdfOutlineEntry {
@@ -947,6 +996,31 @@ fn test_outline_toggle_and_load() {
 
     let _ = state.update(Message::ToggleOutline);
     assert!(!state.outline_open);
+}
+
+#[test]
+fn test_outline_open_by_default_for_pdf_and_epub_only() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let pdf_doc = import_sample(&vault, "search_3page.pdf");
+    let state = loaded_state(&vault, pdf_doc);
+    assert!(
+        state.outline_open,
+        "PDF should open the outline panel by default"
+    );
+
+    let epub_doc = import_sample(&vault, "mini.epub");
+    let state = loaded_state(&vault, epub_doc);
+    assert!(
+        state.outline_open,
+        "EPUB should open the outline panel by default"
+    );
+
+    let fb2_doc = import_sample(&vault, "mini.fb2");
+    let state = loaded_state(&vault, fb2_doc);
+    assert!(
+        !state.outline_open,
+        "FB2 should not open the outline panel by default"
+    );
 }
 
 #[test]
