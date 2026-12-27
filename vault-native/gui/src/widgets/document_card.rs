@@ -1,4 +1,4 @@
-use iced::widget::{column, container, image, mouse_area, row, text};
+use iced::widget::{button, column, container, image, mouse_area, row, text};
 use iced::{Border, Color, Element, Length, Padding};
 
 use crate::screens::library;
@@ -159,14 +159,20 @@ pub fn view<'a>(
             row![
                 selection_marker,
                 text("").width(Length::Fill),
-                mouse_area(text("×").size(12).color(Color::from_rgb(0.6, 0.4, 0.4)))
-                    .on_press(library::Message::RequestDelete(doc.id.clone())),
-                mouse_area(text("i").size(11).color(Color::from_rgb(0.5, 0.6, 0.8)))
+                button(text("i").size(14).color(Color::from_rgb(0.5, 0.6, 0.8)))
+                    .padding(iced::Padding::new(4.0).horizontal(8.0))
+                    .style(common::subtle_button_style)
                     .on_press(library::Message::ShowDocumentInfo(doc.id.clone())),
-                mouse_area(text(star_label).size(12).color(star_color))
+                button(text(star_label).size(16).color(star_color))
+                    .padding(iced::Padding::new(4.0).horizontal(8.0))
+                    .style(common::subtle_button_style)
                     .on_press(library::Message::ToggleFavorite(doc.id.clone())),
+                button(text("×").size(16).color(Color::from_rgb(0.8, 0.4, 0.4)))
+                    .padding(iced::Padding::new(4.0).horizontal(8.0))
+                    .style(common::subtle_button_style)
+                    .on_press(library::Message::RequestDelete(doc.id.clone())),
             ]
-            .spacing(8)
+            .spacing(6)
             .align_y(iced::Alignment::Center),
         ]
         .spacing(8)
@@ -285,14 +291,20 @@ pub fn list_row<'a>(
         ]
         .spacing(2)
         .width(Length::Fill),
-        mouse_area(text("i").size(11).color(Color::from_rgb(0.5, 0.6, 0.8)))
+        button(text("i").size(14).color(Color::from_rgb(0.5, 0.6, 0.8)))
+            .padding(iced::Padding::new(4.0).horizontal(8.0))
+            .style(common::subtle_button_style)
             .on_press(library::Message::ShowDocumentInfo(doc.id.clone())),
-        mouse_area(text(star_label).size(12).color(star_color))
+        button(text(star_label).size(16).color(star_color))
+            .padding(iced::Padding::new(4.0).horizontal(8.0))
+            .style(common::subtle_button_style)
             .on_press(library::Message::ToggleFavorite(doc.id.clone())),
-        mouse_area(text("×").size(12).color(Color::from_rgb(0.6, 0.4, 0.4)))
+        button(text("×").size(16).color(Color::from_rgb(0.8, 0.4, 0.4)))
+            .padding(iced::Padding::new(4.0).horizontal(8.0))
+            .style(common::subtle_button_style)
             .on_press(library::Message::RequestDelete(doc.id.clone())),
     ]
-    .spacing(12)
+    .spacing(8)
     .align_y(iced::Alignment::Center)
     .padding(Padding::new(8.0).horizontal(12.0));
 
