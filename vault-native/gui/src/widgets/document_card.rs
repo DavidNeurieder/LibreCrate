@@ -39,6 +39,28 @@ fn reading_progress(doc: &DocumentRow) -> Option<f32> {
     Some((doc.current_page as f32 / doc.page_count as f32).clamp(0.0, 1.0))
 }
 
+/// Borderless button style for icon actions on document cards.
+fn borderless_icon_button_style(
+    _theme: &iced::Theme,
+    status: iced::widget::button::Status,
+) -> iced::widget::button::Style {
+    iced::widget::button::Style {
+        background: if matches!(status, iced::widget::button::Status::Hovered) {
+            Some(iced::Background::Color(Color::from_rgba(
+                0.5, 0.5, 0.5, 0.12,
+            )))
+        } else {
+            None
+        },
+        border: Border {
+            width: 0.0,
+            radius: radius::SM.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
 /// A library document card with thumbnail, type badge, metadata and quick actions.
 pub fn view<'a>(
     doc: &'a DocumentRow,
@@ -159,20 +181,20 @@ pub fn view<'a>(
             row![
                 selection_marker,
                 text("").width(Length::Fill),
-                button(text("i").size(14).color(Color::from_rgb(0.5, 0.6, 0.8)))
-                    .padding(iced::Padding::new(4.0).horizontal(8.0))
-                    .style(common::subtle_button_style)
+                button(text("i").size(21).color(Color::from_rgb(0.5, 0.6, 0.8)))
+                    .padding(iced::Padding::new(6.0).horizontal(12.0))
+                    .style(borderless_icon_button_style)
                     .on_press(library::Message::ShowDocumentInfo(doc.id.clone())),
-                button(text(star_label).size(16).color(star_color))
-                    .padding(iced::Padding::new(4.0).horizontal(8.0))
-                    .style(common::subtle_button_style)
+                button(text(star_label).size(24).color(star_color))
+                    .padding(iced::Padding::new(6.0).horizontal(12.0))
+                    .style(borderless_icon_button_style)
                     .on_press(library::Message::ToggleFavorite(doc.id.clone())),
-                button(text("×").size(16).color(Color::from_rgb(0.8, 0.4, 0.4)))
-                    .padding(iced::Padding::new(4.0).horizontal(8.0))
-                    .style(common::subtle_button_style)
+                button(text("×").size(24).color(Color::from_rgb(0.8, 0.4, 0.4)))
+                    .padding(iced::Padding::new(6.0).horizontal(12.0))
+                    .style(borderless_icon_button_style)
                     .on_press(library::Message::RequestDelete(doc.id.clone())),
             ]
-            .spacing(6)
+            .spacing(4)
             .align_y(iced::Alignment::Center),
         ]
         .spacing(8)
@@ -291,20 +313,20 @@ pub fn list_row<'a>(
         ]
         .spacing(2)
         .width(Length::Fill),
-        button(text("i").size(14).color(Color::from_rgb(0.5, 0.6, 0.8)))
-            .padding(iced::Padding::new(4.0).horizontal(8.0))
-            .style(common::subtle_button_style)
+        button(text("i").size(21).color(Color::from_rgb(0.5, 0.6, 0.8)))
+            .padding(iced::Padding::new(6.0).horizontal(12.0))
+            .style(borderless_icon_button_style)
             .on_press(library::Message::ShowDocumentInfo(doc.id.clone())),
-        button(text(star_label).size(16).color(star_color))
-            .padding(iced::Padding::new(4.0).horizontal(8.0))
-            .style(common::subtle_button_style)
+        button(text(star_label).size(24).color(star_color))
+            .padding(iced::Padding::new(6.0).horizontal(12.0))
+            .style(borderless_icon_button_style)
             .on_press(library::Message::ToggleFavorite(doc.id.clone())),
-        button(text("×").size(16).color(Color::from_rgb(0.8, 0.4, 0.4)))
-            .padding(iced::Padding::new(4.0).horizontal(8.0))
-            .style(common::subtle_button_style)
+        button(text("×").size(24).color(Color::from_rgb(0.8, 0.4, 0.4)))
+            .padding(iced::Padding::new(6.0).horizontal(12.0))
+            .style(borderless_icon_button_style)
             .on_press(library::Message::RequestDelete(doc.id.clone())),
     ]
-    .spacing(8)
+    .spacing(4)
     .align_y(iced::Alignment::Center)
     .padding(Padding::new(8.0).horizontal(12.0));
 
