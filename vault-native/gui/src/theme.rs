@@ -83,6 +83,8 @@ pub fn system_prefers_dark() -> bool {
 /// Semantic colour tokens derived from the active iced theme.
 #[derive(Debug, Clone, Copy)]
 pub struct Tokens {
+    /// Exposed as a semantic token (and checked by theme tests).
+    #[allow(dead_code)]
     pub is_dark: bool,
     pub background: Color,
     pub surface: Color,

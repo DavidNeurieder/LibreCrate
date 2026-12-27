@@ -6,18 +6,16 @@ use crate::theme::{radius, tokens};
 use crate::widgets::common;
 use vault_native::db::queries::DocumentRow;
 
-/// Returns a short label + background colour for the document type badge.
-fn mime_badge(mime_type: &str) -> (&'static str, Color) {
+/// Returns a short, neutral label for the document type.
+fn mime_label(mime_type: &str) -> &'static str {
     match mime_type {
-        "application/pdf" => ("PDF", Color::from_rgb(0.8, 0.2, 0.2)),
-        "application/epub+zip" => ("EPUB", Color::from_rgb(0.2, 0.5, 0.8)),
-        "application/vnd.comicbook+zip" | "application/x-cbr" => {
-            ("CBZ", Color::from_rgb(0.7, 0.4, 0.1))
-        }
-        "application/vnd.apple.pkpass" => ("PKPass", Color::from_rgb(0.3, 0.7, 0.3)),
-        "text/markdown" | "text/plain" => ("Note", Color::from_rgb(0.5, 0.5, 0.5)),
-        mt if mt.starts_with("image/") => ("Image", Color::from_rgb(0.3, 0.6, 0.6)),
-        _ => ("File", Color::from_rgb(0.4, 0.4, 0.4)),
+        "application/pdf" => "PDF",
+        "application/epub+zip" => "EPUB",
+        "application/vnd.comicbook+zip" | "application/x-cbr" => "CBZ",
+        "application/vnd.apple.pkpass" => "PKPass",
+        "text/markdown" | "text/plain" => "Note",
+        mt if mt.starts_with("image/") => "Image",
+        _ => "File",
     }
 }
 
@@ -86,28 +84,26 @@ pub fn view<'a>(
         })
         .into()
     } else {
-        let (label, color) = mime_badge(&doc.mime_type);
+        let label = mime_label(&doc.mime_type);
         container(
             text(label)
-                .size(18)
-                .color(Color::from_rgb(0.85, 0.85, 0.85)),
+                .size(20)
+                .style(|theme: &iced::Theme| iced::widget::text::Style {
+                    color: Some(tokens(theme).text_muted),
+                }),
         )
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .width(Length::Fill)
         .height(160)
-        .style(move |theme| {
+        .style(|theme| {
             let t = tokens(theme);
             container::Style {
-                background: Some(iced::Background::Color(Color {
-                    r: color.r * if t.is_dark { 0.35 } else { 0.8 },
-                    g: color.g * if t.is_dark { 0.35 } else { 0.8 },
-                    b: color.b * if t.is_dark { 0.35 } else { 0.8 },
-                    a: 1.0,
-                })),
+                background: Some(iced::Background::Color(t.surface_raised)),
                 border: iced::Border {
+                    color: t.border,
+                    width: 1.0,
                     radius: radius::SM.into(),
-                    ..Default::default()
                 },
                 ..Default::default()
             }
@@ -115,7 +111,7 @@ pub fn view<'a>(
         .into()
     };
 
-    let (badge_label, badge_color) = mime_badge(&doc.mime_type);
+    let badge_label = mime_label(&doc.mime_type);
 
     let star_color = if doc.is_favorite {
         Color::from_rgb(1.0, 0.85, 0.0)
@@ -133,15 +129,10 @@ pub fn view<'a>(
     let mut meta = column![].spacing(4);
     meta = meta.push(
         row![
-            container(text(badge_label).size(9).color(Color::WHITE))
-                .padding(Padding::new(2.0).left(6).right(6))
-                .style(move |_| container::Style {
-                    background: Some(iced::Background::Color(badge_color)),
-                    border: Border {
-                        radius: radius::SM.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
+            text(badge_label)
+                .size(11)
+                .style(|theme: &iced::Theme| iced::widget::text::Style {
+                    color: Some(tokens(theme).text_muted),
                 }),
             text(format_file_size(doc.file_size))
                 .size(10)
@@ -228,7 +219,7 @@ pub fn list_row<'a>(
     selection_mode: bool,
     selected: bool,
 ) -> Element<'a, library::Message> {
-    let (badge_label, badge_color) = mime_badge(&doc.mime_type);
+    let badge_label = mime_label(&doc.mime_type);
     let opened = common::format_relative_timestamp(doc.last_opened_at);
     let progress = reading_progress(doc)
         .map(|p| format!("{:.0}%", p * 100.0))
@@ -243,15 +234,10 @@ pub fn list_row<'a>(
     let leading: Element<'a, library::Message> = if selection_mode {
         text(if selected { "☑" } else { "☐" }).size(14).into()
     } else {
-        container(text(badge_label).size(9).color(Color::WHITE))
-            .padding(Padding::new(2.0).left(6).right(6))
-            .style(move |_| container::Style {
-                background: Some(iced::Background::Color(badge_color)),
-                border: Border {
-                    radius: radius::SM.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
+        text(badge_label)
+            .size(11)
+            .style(|theme: &iced::Theme| iced::widget::text::Style {
+                color: Some(tokens(theme).text_muted),
             })
             .into()
     };
@@ -274,29 +260,31 @@ pub fn list_row<'a>(
         })
         .into()
     } else {
-        let (label, color) = mime_badge(&doc.mime_type);
-        container(text(label).size(10).color(Color::from_rgb(0.9, 0.9, 0.9)))
-            .width(Length::Fixed(44.0))
-            .height(Length::Fixed(60.0))
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(move |theme| {
-                let t = tokens(theme);
-                container::Style {
-                    background: Some(iced::Background::Color(Color {
-                        r: color.r * if t.is_dark { 0.35 } else { 0.8 },
-                        g: color.g * if t.is_dark { 0.35 } else { 0.8 },
-                        b: color.b * if t.is_dark { 0.35 } else { 0.8 },
-                        a: 1.0,
-                    })),
-                    border: iced::Border {
-                        radius: radius::SM.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-            })
-            .into()
+        let label = mime_label(&doc.mime_type);
+        container(
+            text(label)
+                .size(10)
+                .style(|theme: &iced::Theme| iced::widget::text::Style {
+                    color: Some(tokens(theme).text_muted),
+                }),
+        )
+        .width(Length::Fixed(44.0))
+        .height(Length::Fixed(60.0))
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(|theme| {
+            let t = tokens(theme);
+            container::Style {
+                background: Some(iced::Background::Color(t.surface_raised)),
+                border: iced::Border {
+                    color: t.border,
+                    width: 1.0,
+                    radius: radius::SM.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .into()
     };
 
     let row_content = row![
