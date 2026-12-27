@@ -1658,7 +1658,6 @@ impl State {
 
     /// Immersive reading view: document only, plus an auto-hiding HUD.
     fn reading_view(&self) -> Element<'_, Message> {
-        let backdrop = Color::from_rgb(0.10, 0.10, 0.11);
         let top_page = (self.page_at_y(self.viewport_y) + 1).min(self.page_count);
         let zoom_pct = (self.zoom * 100.0).round() as i64;
 
@@ -1669,12 +1668,20 @@ impl State {
                 row![
                     text(format!("Page {top_page}/{}", self.page_count))
                         .size(13)
-                        .color(Color::from_rgb(0.9, 0.9, 0.92)),
+                        .style(|theme: &iced::Theme| {
+                            text::Style {
+                                color: Some(tokens(theme).text),
+                            }
+                        }),
                     Space::new().width(Length::Fill),
-                    common::subtle_button("−").on_press(Message::ZoomOut),
+                    common::subtle_button("-").on_press(Message::ZoomOut),
                     text(format!("{zoom_pct}%"))
                         .size(12)
-                        .color(Color::from_rgb(0.8, 0.8, 0.84)),
+                        .style(|theme: &iced::Theme| {
+                            text::Style {
+                                color: Some(tokens(theme).text_muted),
+                            }
+                        }),
                     common::subtle_button("+").on_press(Message::ZoomIn),
                     common::subtle_button("Exit fullscreen").on_press(Message::ExitReadingMode),
                 ]
@@ -1684,14 +1691,17 @@ impl State {
             .width(Length::Fill)
             .height(Length::Fixed(48.0))
             .padding(iced::Padding::new(6.0).horizontal(16.0))
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgba(0.06, 0.06, 0.07, 0.9))),
-                border: Border {
-                    color: Color::from_rgba(0.45, 0.45, 0.5, 0.35),
-                    width: 1.0,
-                    radius: crate::theme::radius::MD.into(),
-                },
-                ..Default::default()
+            .style(|theme: &iced::Theme| {
+                let t = tokens(theme);
+                container::Style {
+                    background: Some(Background::Color(t.surface_raised)),
+                    border: Border {
+                        color: t.border,
+                        width: 1.0,
+                        radius: crate::theme::radius::MD.into(),
+                    },
+                    ..Default::default()
+                }
             })
             .into()
         } else {
@@ -1708,9 +1718,12 @@ impl State {
         let document = container(self.document_scroll())
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(backdrop)),
-                ..Default::default()
+            .style(|theme: &iced::Theme| {
+                let t = tokens(theme);
+                container::Style {
+                    background: Some(Background::Color(t.background)),
+                    ..Default::default()
+                }
             });
 
         column![hud_bar, document]
