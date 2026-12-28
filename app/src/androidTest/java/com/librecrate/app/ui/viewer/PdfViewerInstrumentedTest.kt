@@ -1,7 +1,10 @@
 package com.librecrate.app.ui.viewer
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.librecrate.app.LibreCrateApplication
@@ -145,6 +148,49 @@ class PdfViewerInstrumentedTest {
             }
         }
 
+    }
+
+    @Test
+    fun fullscreenToggleShowsHudWithoutResettingReadingPosition() {
+        val file = copyResourceToCache("test_2page.pdf")
+        verifyMuPDFCanOpen(file, 2)
+
+        val doc = Document(
+            id = "pdf-inst-fullscreen",
+            title = "Fullscreen PDF",
+            fileName = "multi.pdf",
+            mimeType = "application/pdf",
+            filePath = file.absolutePath,
+            pageCount = 2,
+            currentPage = 2,
+        )
+        val pageChanges = mutableListOf<Int>()
+        val isFullscreen = mutableStateOf(false)
+
+        composeTestRule.setContent {
+            PdfViewer(
+                file = file,
+                document = doc,
+                initialPage = 2,
+                onPageChanged = { pageChanges.add(it) },
+                isFullscreen = isFullscreen.value,
+                onToggleFullscreen = { isFullscreen.value = !isFullscreen.value },
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.runOnUiThread { isFullscreen.value = true }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithContentDescription("Exit fullscreen").assertExists()
+        composeTestRule.onNodeWithText("Page 2 of 2").assertExists()
+        assertTrue("Fullscreen should not reset reading position: $pageChanges", pageChanges.isNotEmpty() && pageChanges.all { it == 2 })
+
+        composeTestRule.onNodeWithContentDescription("Exit fullscreen").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithContentDescription("Exit fullscreen").assertDoesNotExist()
+        assertTrue("Exiting fullscreen should not reset reading position: $pageChanges", pageChanges.all { it == 2 })
     }
 
     @Test

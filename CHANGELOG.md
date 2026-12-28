@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Android
+
+- **Fullscreen reading mode**: PDF and EPUB viewers gain a single **Fullscreen** overflow-menu toggle (with an **Exit fullscreen** HUD button), `BackHandler` priority in fullscreen, and a transient auto-hiding HUD (2.5 s inactivity, re-shown on tap). In fullscreen the top bar/scaffold padding is dropped, system bars/cutouts are hidden and restored, and the PDF/EPUB reading position is preserved. Backends stay cross-compatible (GUI, CLI, Android) and the DB schema is unchanged.
+
 ### Desktop / macOS / Windows
 
 - **Fullscreen reading mode**: `F11` / the viewer Fullscreen button enter an immersive reading view (navbar, toolbar, and side panels hidden) with a small auto-hiding HUD (page/zoom controls and exit). `Escape` leaves reading mode first; the reading position, zoom, and open panels are restored on exit. `Ctrl+F` while in reading mode exits it and focuses in-document search.

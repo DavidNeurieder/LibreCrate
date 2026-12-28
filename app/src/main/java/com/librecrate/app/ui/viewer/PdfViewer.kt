@@ -73,9 +73,12 @@ fun PdfViewer(
     pdfPreferences: PdfPreferences = PdfPreferences(),
     highlightQuery: String = "",
     highlightPage: Int = -1,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val reader = remember { PdfDocumentReader(file.absolutePath) }
+    val hudState = rememberFullscreenHudState(isFullscreen)
 
     DisposableEffect(Unit) {
         onDispose { reader.close() }
@@ -159,6 +162,14 @@ fun PdfViewer(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(hudState) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                hudState.onActivity()
+                            }
+                        }
+                    }
                     .graphicsLayer(
                         scaleX = scale,
                         scaleY = scale,
@@ -268,13 +279,21 @@ fun PdfViewer(
                 }
             }
 
-            Text(
-                text = "Page $currentPage of $pageCount",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(16.dp),
+            if (!isFullscreen) {
+                Text(
+                    text = "Page $currentPage of $pageCount",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(16.dp),
+                )
+            }
+            FullscreenHud(
+                visible = isFullscreen && hudState.visible,
+                pageLabel = "Page $currentPage of $pageCount",
+                onExit = onToggleFullscreen,
+                modifier = Modifier.align(Alignment.TopCenter),
             )
         } else {
             CircularProgressIndicator(

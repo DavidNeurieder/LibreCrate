@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -65,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +96,7 @@ import com.librecrate.app.data.SessionStore
 import com.librecrate.app.data.model.Document
 import uniffi.vault_native.DocumentSearchHit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -125,11 +131,19 @@ class EpubReaderActivity : FragmentActivity() {
         private const val EXTRA_FILE_PATH = "file_path"
         private const val EXTRA_DOCUMENT_ID = "document_id"
         private const val EXTRA_TARGET_SECTION = "target_section"
-        fun start(context: Context, decryptedFilePath: String, documentId: String, targetSection: Int? = null) {
+        private const val EXTRA_FULLSCREEN = "fullscreen"
+        fun start(
+            context: Context,
+            decryptedFilePath: String,
+            documentId: String,
+            targetSection: Int? = null,
+            initialFullscreen: Boolean = false,
+        ) {
             val intent = Intent(context, EpubReaderActivity::class.java).apply {
                 putExtra(EXTRA_FILE_PATH, decryptedFilePath)
                 putExtra(EXTRA_DOCUMENT_ID, documentId)
                 if (targetSection != null) putExtra(EXTRA_TARGET_SECTION, targetSection)
+                putExtra(EXTRA_FULLSCREEN, initialFullscreen)
             }
             context.startActivity(intent)
         }
@@ -138,11 +152,14 @@ class EpubReaderActivity : FragmentActivity() {
     internal var containerId: Int = View.generateViewId()
     private var documentId: String? = null
     private var targetSection: Int? = null
+    private var initialFullscreen: Boolean = false
+    private var fullscreenActive: Boolean = false
     private var epubFile: File? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         documentId = intent?.getStringExtra(EXTRA_DOCUMENT_ID)
         documentId?.let { SessionStore.saveLastDocumentId(this, it) }
         targetSection = intent?.getIntExtra(EXTRA_TARGET_SECTION, -1)?.takeIf { it >= 0 }
+        initialFullscreen = intent?.getBooleanExtra(EXTRA_FULLSCREEN, false) == true
         val filePath = intent?.getStringExtra(EXTRA_FILE_PATH) ?: run { finish(); return }
         val file = File(filePath)
         if (!file.exists()) { finish(); return }
@@ -170,14 +187,20 @@ class EpubReaderActivity : FragmentActivity() {
                         targetSection = targetSection,
                         containerId = containerId,
                         activity = this@EpubReaderActivity,
+                        initialFullscreen = initialFullscreen,
                         onBack = { finish() },
                         onToggleFavorite = { toggleFavorite() },
+                        onFullscreenChanged = { fullscreenActive = it },
                     )
                 }
             }
         }
     }
-    override fun onResume() { super.onResume(); updateScreenCaptureFlag() }
+    override fun onResume() {
+        super.onResume()
+        updateScreenCaptureFlag()
+        setImmersiveMode(window, fullscreenActive)
+    }
     private fun updateScreenCaptureFlag() {
         if (AppPreferencesStore.isScreenshotsEnabled(this)) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -187,6 +210,7 @@ class EpubReaderActivity : FragmentActivity() {
     }
     override fun onPause() {
         super.onPause()
+        setImmersiveMode(window, false)
         val docId = documentId ?: return
         val fragment = supportFragmentManager.findFragmentById(containerId) as? EpubNavigatorFragment ?: return
         val locator = fragment.currentLocator.value
@@ -215,8 +239,10 @@ private fun EpubReaderHost(
     targetSection: Int?,
     containerId: Int,
     activity: FragmentActivity,
+    initialFullscreen: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onFullscreenChanged: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current as FragmentActivity
     var publication by remember { mutableStateOf<Publication?>(null) }
@@ -287,7 +313,16 @@ private fun EpubReaderHost(
                 (context as? FragmentActivity)?.finish()
             }
         }
-        isReady -> EpubReaderScreen(document = document, containerId = containerId, publication = publication, targetSection = targetSection, onBack = onBack, onToggleFavorite = onToggleFavorite)
+        isReady -> EpubReaderScreen(
+            document = document,
+            containerId = containerId,
+            publication = publication,
+            targetSection = targetSection,
+            initialFullscreen = initialFullscreen,
+            onBack = onBack,
+            onToggleFavorite = onToggleFavorite,
+            onFullscreenChanged = onFullscreenChanged,
+        )
         else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     }
 }
@@ -298,9 +333,17 @@ private fun EpubReaderScreen(
     containerId: Int,
     publication: Publication?,
     targetSection: Int?,
+    initialFullscreen: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onFullscreenChanged: (Boolean) -> Unit,
 ) {
+    var isFullscreen by remember { mutableStateOf(initialFullscreen) }
+    val hudState = rememberFullscreenHudState(isFullscreen)
+    val progressPercent = remember { mutableIntStateOf(0) }
+    ImmersiveWindowEffect(isFullscreen)
+    BackHandler(enabled = isFullscreen) { isFullscreen = false }
+    LaunchedEffect(isFullscreen) { onFullscreenChanged(isFullscreen) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
@@ -556,34 +599,39 @@ private fun EpubReaderScreen(
     }
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(text = document?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = {
-                    if (document != null) {
-                        IconButton(onClick = { showTocSheet = true }) { @Suppress("DEPRECATION") Icon(Icons.Filled.List, "Table of Contents") }
-                        var showMore by remember { mutableStateOf(false) }
-                        IconButton(onClick = { showMore = true }) { Icon(Icons.Default.MoreVert, "More options") }
-                        DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                            DropdownMenuItem(text = { Text("Info") }, onClick = { showMore = false; showInfoDialog = true }, leadingIcon = { Icon(Icons.Filled.Info, null) })
-                            DropdownMenuItem(text = { Text("Find in document") }, onClick = { showMore = false; showSearchDialog = true }, leadingIcon = { Icon(Icons.Filled.Search, null) })
-                            DropdownMenuItem(text = { Text("Rename") }, onClick = { showMore = false; renameText = document.title; showRenameDialog = true }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
-                            DropdownMenuItem(text = { if (isFavorite) Text("Remove favorite") else Text("Add favorite") }, onClick = { showMore = false; isFavorite = !isFavorite; onToggleFavorite() }, leadingIcon = { Icon(if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null) })
-                            DropdownMenuItem(text = { Text("Delete") }, onClick = { showMore = false; showDeleteDialog = true }, leadingIcon = { Icon(Icons.Filled.Delete, null) })
-                            DropdownMenuItem(text = { Text("Reader Settings") }, onClick = { showMore = false; showSettingsDialog = true }, leadingIcon = { Icon(Icons.Filled.Settings, null) })
+            if (!isFullscreen) {
+                TopAppBar(
+                    title = { Text(text = document?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                    actions = {
+                        if (document != null) {
+                            IconButton(onClick = { showTocSheet = true }) { @Suppress("DEPRECATION") Icon(Icons.Filled.List, "Table of Contents") }
+                            var showMore by remember { mutableStateOf(false) }
+                            IconButton(onClick = { showMore = true }) { Icon(Icons.Default.MoreVert, "More options") }
+                            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                                DropdownMenuItem(text = { Text("Info") }, onClick = { showMore = false; showInfoDialog = true }, leadingIcon = { Icon(Icons.Filled.Info, null) })
+                                DropdownMenuItem(text = { Text("Find in document") }, onClick = { showMore = false; showSearchDialog = true }, leadingIcon = { Icon(Icons.Filled.Search, null) })
+                                DropdownMenuItem(text = { Text("Rename") }, onClick = { showMore = false; renameText = document.title; showRenameDialog = true }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
+                                DropdownMenuItem(text = { if (isFavorite) Text("Remove favorite") else Text("Add favorite") }, onClick = { showMore = false; isFavorite = !isFavorite; onToggleFavorite() }, leadingIcon = { Icon(if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null) })
+                                DropdownMenuItem(text = { Text("Delete") }, onClick = { showMore = false; showDeleteDialog = true }, leadingIcon = { Icon(Icons.Filled.Delete, null) })
+                                DropdownMenuItem(text = { Text("Reader Settings") }, onClick = { showMore = false; showSettingsDialog = true }, leadingIcon = { Icon(Icons.Filled.Settings, null) })
+                                DropdownMenuItem(text = { Text("Fullscreen") }, onClick = { showMore = false; isFullscreen = true }, leadingIcon = { Icon(Icons.Filled.Fullscreen, null) })
+                            }
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-            )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                )
+            }
         },
     ) { paddingValues ->
-        Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
+        Box(modifier = Modifier.fillMaxSize().padding(if (isFullscreen) PaddingValues(0.dp) else paddingValues)) {
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
-                        val marginPx = with(ctx.resources.displayMetrics) { (ReaderPreferencesStore.load(ctx).topBottomMargin * density).toInt() }
+                        val marginPx = if (isFullscreen) 0 else with(ctx.resources.displayMetrics) {
+                            (ReaderPreferencesStore.load(ctx).topBottomMargin * density).toInt()
+                        }
                         FrameLayout(ctx).apply {
                             setBackgroundColor(android.graphics.Color.WHITE)
                             addView(FragmentContainerView(ctx).apply { id = containerId; setPadding(0, marginPx, 0, marginPx) }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -595,18 +643,40 @@ private fun EpubReaderScreen(
                                         .commitAllowingStateLoss()
                                 }
                                 fm.executePendingTransactions()
-                                (fm.findFragmentById(containerId) as? EpubNavigatorFragment)?.addInputListener(object : InputListener {
-                                    override fun onTap(event: TapEvent): Boolean {
-                                        val sw = ctx.resources.displayMetrics.widthPixels
-                                        if (event.point.x < sw / 3f) navigateBackward() else navigateForward()
-                                        return true
+                                (fm.findFragmentById(containerId) as? EpubNavigatorFragment)?.let { fragment ->
+                                    fragment.addInputListener(object : InputListener {
+                                        override fun onTap(event: TapEvent): Boolean {
+                                            hudState.onActivity()
+                                            val sw = ctx.resources.displayMetrics.widthPixels
+                                            if (event.point.x < sw / 3f) navigateBackward() else navigateForward()
+                                            return true
+                                        }
+                                        override fun onDrag(event: DragEvent): Boolean = false
+                                        override fun onKey(event: org.readium.r2.navigator.input.KeyEvent): Boolean {
+                                            return false
+                                        }
+                                    })
+                                    (ctx as? FragmentActivity)?.lifecycleScope?.launch {
+                                        fragment.currentLocator.collect { locator ->
+                                            progressPercent.intValue = ((locator.locations.progression ?: 0.0) * 100).toInt().coerceIn(1, 100)
+                                        }
                                     }
-                                    override fun onDrag(event: DragEvent): Boolean = false
-                                    override fun onKey(event: org.readium.r2.navigator.input.KeyEvent): Boolean = false
-                                })
+                                }
                             }
                         }
                     },
+                    update = { frameLayout ->
+                        val marginPx = if (isFullscreen) 0 else with(frameLayout.resources.displayMetrics) {
+                            (ReaderPreferencesStore.load(frameLayout.context).topBottomMargin * density).toInt()
+                        }
+                        frameLayout.findViewById<FragmentContainerView>(containerId)?.setPadding(0, marginPx, 0, marginPx)
+                    },
+                )
+                FullscreenHud(
+                    visible = isFullscreen && hudState.visible,
+                    pageLabel = if (progressPercent.intValue > 0) "${progressPercent.intValue}%" else null,
+                    onExit = { isFullscreen = false },
+                    modifier = Modifier.align(Alignment.TopCenter),
                 )
             }
         }

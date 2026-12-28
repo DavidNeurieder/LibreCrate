@@ -1,8 +1,10 @@
 package com.librecrate.app.ui.viewer
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -86,12 +90,16 @@ fun ViewerScreen(
     var renameText by remember { mutableStateOf("") }
     var showPdfSettingsDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
+    var isFullscreen by remember { mutableStateOf(false) }
     var inDocQuery by remember { mutableStateOf("") }
     val searchHits by viewModel.searchHits.collectAsState()
     val currentHitIndex by viewModel.currentHitIndex.collectAsState()
     var jumpPage by remember { mutableStateOf(targetPage) }
     val context = LocalContext.current
     val pdfPreferences = remember { mutableStateOf(PdfPreferencesStore.load(context)) }
+
+    ImmersiveWindowEffect(isFullscreen)
+    BackHandler(enabled = isFullscreen) { isFullscreen = false }
     if (showInfoDialog && document != null) {
         val doc = document!!
         val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
@@ -353,98 +361,111 @@ fun ViewerScreen(
     var noteBackInterceptor by remember { mutableStateOf<(() -> Boolean)?>(null) }
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = document?.title ?: "",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = { if (noteBackInterceptor?.invoke() != true) onBack() }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+            if (!isFullscreen) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = document?.title ?: "",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                },
-                actions = {
-                    if (document != null) {
-                        var showMore by remember { mutableStateOf(false) }
-                        IconButton(onClick = { showMore = true }) {
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { if (noteBackInterceptor?.invoke() != true) onBack() }) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "More options",
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
                             )
                         }
-                        DropdownMenu(
-                            expanded = showMore,
-                            onDismissRequest = { showMore = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Info") },
-                                onClick = { showMore = false; showInfoDialog = true },
-                                leadingIcon = { Icon(Icons.Filled.Info, null) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Find in document") },
-                                onClick = { showMore = false; showSearchDialog = true },
-                                leadingIcon = { Icon(Icons.Filled.Search, null) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Rename") },
-                                onClick = {
-                                    showMore = false
-                                    renameText = document!!.title
-                                    showRenameDialog = true
-                                },
-                                leadingIcon = { Icon(Icons.Outlined.Edit, null) },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    if (document!!.isFavorite) Text("Remove favorite")
-                                    else Text("Add favorite")
-                                },
-                                onClick = { showMore = false; viewModel.toggleFavorite() },
-                                leadingIcon = {
-                                    Icon(
-                                        if (document!!.isFavorite) Icons.Filled.Favorite
-                                        else Icons.Outlined.FavoriteBorder,
-                                        null,
-                                    )
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (document!!.isArchived) "Unarchive" else "Archive") },
-                                onClick = { showMore = false; viewModel.toggleArchive() },
-                                leadingIcon = { Icon(Icons.Outlined.Archive, null) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Delete") },
-                                onClick = { showMore = false; showDeleteDialog = true },
-                                leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                            )
-                            if (viewModel.getDocumentType() == DocumentType.PDF) {
-                                DropdownMenuItem(
-                                    text = { Text("PDF Settings") },
-                                    onClick = { showMore = false; showPdfSettingsDialog = true },
-                                    leadingIcon = { Icon(Icons.Filled.Settings, null) },
+                    },
+                    actions = {
+                        if (document != null) {
+                            var showMore by remember { mutableStateOf(false) }
+                            IconButton(onClick = { showMore = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "More options",
                                 )
                             }
+                            DropdownMenu(
+                                expanded = showMore,
+                                onDismissRequest = { showMore = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Info") },
+                                    onClick = { showMore = false; showInfoDialog = true },
+                                    leadingIcon = { Icon(Icons.Filled.Info, null) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Find in document") },
+                                    onClick = { showMore = false; showSearchDialog = true },
+                                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Rename") },
+                                    onClick = {
+                                        showMore = false
+                                        renameText = document!!.title
+                                        showRenameDialog = true
+                                    },
+                                    leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        if (document!!.isFavorite) Text("Remove favorite")
+                                        else Text("Add favorite")
+                                    },
+                                    onClick = { showMore = false; viewModel.toggleFavorite() },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (document!!.isFavorite) Icons.Filled.Favorite
+                                            else Icons.Outlined.FavoriteBorder,
+                                            null,
+                                        )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (document!!.isArchived) "Unarchive" else "Archive") },
+                                    onClick = { showMore = false; viewModel.toggleArchive() },
+                                    leadingIcon = { Icon(Icons.Outlined.Archive, null) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Delete") },
+                                    onClick = { showMore = false; showDeleteDialog = true },
+                                    leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                )
+                                if (viewModel.getDocumentType() == DocumentType.PDF) {
+                                    DropdownMenuItem(
+                                        text = { Text("PDF Settings") },
+                                        onClick = {
+                                            showMore = false
+                                            showPdfSettingsDialog = true
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Settings, null) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Fullscreen") },
+                                        onClick = {
+                                            showMore = false
+                                            isFullscreen = true
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Fullscreen, null) },
+                                    )
+                                }
+                            }
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                )
+            }
         },
     ) { paddingValues ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues),
+                .padding(if (isFullscreen) PaddingValues(0.dp) else paddingValues),
         ) {
             when {
                 isLoading -> {
@@ -475,6 +496,8 @@ fun ViewerScreen(
                                 pdfPreferences = pdfPreferences.value,
                                 highlightQuery = inDocQuery,
                                 highlightPage = if (jumpPage >= 0) jumpPage + 1 else -1,
+                                isFullscreen = isFullscreen,
+                                onToggleFullscreen = { isFullscreen = !isFullscreen },
                             )
                         }
                         DocumentType.EPUB -> {
@@ -488,6 +511,7 @@ fun ViewerScreen(
                                     decryptedFilePath = path,
                                     documentId = doc.id,
                                     targetSection = if (jumpPage >= 0) jumpPage else null,
+                                    initialFullscreen = isFullscreen,
                                 )
                                 onBack()
                             }

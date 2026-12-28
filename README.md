@@ -56,6 +56,7 @@ Encrypted document vault for Android, Linux, macOS, and Windows — stores, view
 
 - **PDF** (MuPDF): paginated scroll, pinch-to-zoom/pan, fit modes (width/page/actual), night mode, last-page memory
 - **EPUB** (Readium 2): reflowable reader, table of contents, reader settings (font family/size, line height, margins), reading progress, rename/favorite/delete
+- **Fullscreen reading mode**: PDF/EPUB viewers have a single **Fullscreen** overflow-menu toggle with a transient auto-hiding HUD (2.5 s inactivity, re-shown on tap) and `BackHandler` priority in fullscreen; system bars/cutouts are hidden and restored, and the reading position is preserved
 - **Comics** (CBZ): thumbnail grid + full-page reader, zoom/pan, last-page memory
 - **Apple Wallet pass** (PKPass): pass fields, themed colors, logo/strip images, barcode display (ZXing)
 - **Images**: full-screen Coil viewer with zoom/pan and an info overlay
