@@ -83,8 +83,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.FragmentFactory
 import androidx.lifecycle.lifecycleScope
 
 import com.librecrate.app.LibreCrateApplication
@@ -127,6 +129,7 @@ import java.util.Locale
 
 private const val TAG = "EpubReaderActivity"
 private const val STATE_LOCATOR = "locator_json"
+private const val STATE_FULLSCREEN = "fullscreen_active"
 
 internal fun saveEpubLocator(outState: Bundle, locator: Locator) {
     outState.putString(STATE_LOCATOR, locator.toJSON().toString())
@@ -136,6 +139,20 @@ internal fun restoreEpubLocator(savedInstanceState: Bundle?): Locator? =
     savedInstanceState?.getString(STATE_LOCATOR)?.let { json ->
         try { Locator.fromJSON(JSONObject(json)) } catch (_: Exception) { null }
     }
+
+/**
+ * Used only while [EpubReaderActivity.onCreate] calls `super.onCreate`.
+ * FragmentManager restores fragments before Readium's FragmentFactory can be
+ * created from the asynchronously opened publication, and EpubNavigatorFragment
+ * has no empty constructor. Return a plain placeholder for it and remove it
+ * right after `super.onCreate`; EpubReaderHost will add a fresh navigator with
+ * the saved locator once the publication is ready.
+ */
+private class PlaceholderEpubFragmentFactory : FragmentFactory() {
+    override fun instantiate(classLoader: ClassLoader, className: String): Fragment =
+        if (className == EpubNavigatorFragment::class.java.name) Fragment()
+        else super.instantiate(classLoader, className)
+}
 
 class EpubReaderActivity : FragmentActivity() {
     companion object {
@@ -171,22 +188,23 @@ class EpubReaderActivity : FragmentActivity() {
         documentId = intent?.getStringExtra(EXTRA_DOCUMENT_ID)
         documentId?.let { SessionStore.saveLastDocumentId(this, it) }
         targetSection = intent?.getIntExtra(EXTRA_TARGET_SECTION, -1)?.takeIf { it >= 0 }
-        initialFullscreen = intent?.getBooleanExtra(EXTRA_FULLSCREEN, false) == true
+        initialFullscreen = savedInstanceState?.getBoolean(STATE_FULLSCREEN)
+            ?: (intent?.getBooleanExtra(EXTRA_FULLSCREEN, false) == true)
+        fullscreenActive = initialFullscreen
         savedLocator = restoreEpubLocator(savedInstanceState)
         val filePath = intent?.getStringExtra(EXTRA_FILE_PATH) ?: run { finish(); return }
         val file = File(filePath)
         if (!file.exists()) { finish(); return }
         epubFile = file
         if (savedInstanceState != null) {
-            // EpubNavigatorFragment has no empty constructor; it can only be
-            // instantiated by the Readium FragmentFactory created from the
-            // decrypted publication. That factory is set asynchronously in
-            // EpubReaderHost, so prevent FragmentManager from restoring a saved
-            // fragment with the default factory (which crashes on rotation or
-            // process recreation).
-            savedInstanceState.remove("android:support:fragments")
+            supportFragmentManager.fragmentFactory = PlaceholderEpubFragmentFactory()
         }
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            supportFragmentManager.fragments
+                .filter { it.javaClass == Fragment::class.java }
+                .forEach { supportFragmentManager.beginTransaction().remove(it).commitNow() }
+        }
         enableEdgeToEdge()
         updateScreenCaptureFlag()
         containerId = View.generateViewId()
@@ -223,6 +241,7 @@ class EpubReaderActivity : FragmentActivity() {
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_FULLSCREEN, fullscreenActive)
         val fragment = supportFragmentManager.findFragmentById(containerId) as? EpubNavigatorFragment
         fragment?.currentLocator?.value?.let { locator ->
             saveEpubLocator(outState, locator)

@@ -5,7 +5,7 @@
 ### Android
 
 - **Fullscreen reading mode**: PDF and EPUB viewers gain a single **Fullscreen** overflow-menu toggle (with an **Exit fullscreen** HUD button), `BackHandler` priority in fullscreen, and a transient auto-hiding HUD (2.5 s inactivity, re-shown on tap). In fullscreen the top bar/scaffold padding is dropped, system bars/cutouts are hidden and restored, and the PDF/EPUB reading position is preserved. Backends stay cross-compatible (GUI, CLI, Android) and the DB schema is unchanged.
-- **EPUB rotation preserves position**: the current Readium locator is saved synchronously in `onSaveInstanceState` and used to initialize the recreated navigator, so rotating the phone no longer jumps back to a stale position. The `onPause` database write also survives activity destruction during rotation.
+- **EPUB rotation preserves position**: removed `configChanges` from `EpubReaderActivity` so rotating the phone recreates the activity and restores the exact Readium locator saved in `onSaveInstanceState` (instead of letting the WebView reload at the top of the chapter). A placeholder `FragmentFactory` safely discards stale fragment state before Readium's factory is installed, fullscreen state is preserved, and the `onPause` database write survives activity destruction.
 
 ### Desktop / macOS / Windows
 
