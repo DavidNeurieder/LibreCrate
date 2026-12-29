@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.librecrate.app.LibreCrateApplication
 import com.librecrate.app.data.model.Document
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -177,20 +178,38 @@ class PdfViewerInstrumentedTest {
                 onToggleFullscreen = { isFullscreen.value = !isFullscreen.value },
             )
         }
-        composeTestRule.waitForIdle()
+        // Depending on screen size the LazyColumn may clamp its initial scroll
+        // offset, so accept whichever page is actually displayed and assert it
+        // stays unchanged across the fullscreen toggle.
+        var pageLabel: String? = null
+        composeTestRule.waitUntil(10_000) {
+            pageLabel = listOf("Page 1 of 2", "Page 2 of 2").firstOrNull { label ->
+                try {
+                    composeTestRule.onNodeWithText(label).assertExists()
+                    true
+                } catch (_: AssertionError) {
+                    false
+                }
+            }
+            pageLabel != null
+        }
+        val label = pageLabel ?: error("Page indicator not shown")
+        val pagesBeforeToggle = pageChanges.toList()
+        assertTrue("onPageChanged should report a page: $pageChanges", pagesBeforeToggle.isNotEmpty())
 
         composeTestRule.runOnUiThread { isFullscreen.value = true }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithContentDescription("Exit fullscreen").assertExists()
-        composeTestRule.onNodeWithText("Page 2 of 2").assertExists()
-        assertTrue("Fullscreen should not reset reading position: $pageChanges", pageChanges.isNotEmpty() && pageChanges.all { it == 2 })
+        composeTestRule.onNodeWithText(label).assertExists()
+        assertEquals("Fullscreen should not reset reading position", pagesBeforeToggle, pageChanges.toList())
 
         composeTestRule.onNodeWithContentDescription("Exit fullscreen").performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithContentDescription("Exit fullscreen").assertDoesNotExist()
-        assertTrue("Exiting fullscreen should not reset reading position: $pageChanges", pageChanges.all { it == 2 })
+        composeTestRule.onNodeWithText(label).assertExists()
+        assertEquals("Exiting fullscreen should not reset reading position", pagesBeforeToggle, pageChanges.toList())
     }
 
     @Test
