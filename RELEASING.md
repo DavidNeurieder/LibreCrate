@@ -131,6 +131,10 @@ paths, and the metadata must say `"8.7"`. Compare against an F-Droid build with
 
 ## Step 3: Build desktop binaries
 
+The tag workflow (Step 4) builds the Linux x86_64, Windows x86_64, and macOS
+arm64 packages automatically. The commands below are for local/manual builds or
+additional targets.
+
 ### Option A: Tarball (recommended)
 
 ```bash
@@ -184,17 +188,20 @@ for now; a signed `.pkg` will be added before the next release.
 
 ## Step 4: Create GitHub Release
 
-1. Go to https://github.com/neurieder/LibreCrate/releases/new
-2. Select the tag `v0.5.5`
-3. Title: `LibreCrate v0.5.5`
-4. Attach artifacts:
-   - `app-release.apk` (signed Android APK)
+Pushing the version tag (Step 1) automatically triggers
+`.github/workflows/release.yml`, which:
+
+1. Validates that the tag version matches `vault-native/{core,cli,gui}/Cargo.toml`
+   and extracts the matching `## <version>` section from `CHANGELOG.md` as release notes
+2. Creates a **draft** GitHub Release for the tag
+3. Builds and attaches the desktop GUI packages:
    - `librecrate-linux-x86_64.tar.gz`
-   - `LibreCrate-GUI-x86_64.AppImage` (if built)
    - `librecrate-windows-x86_64.zip` and `librecrate-<version>-setup.exe`
-   - `librecrate-macos-<arch>.zip` (when built)
-5. Copy the changelog from `CHANGELOG.md` into release notes
-6. Publish the release
+   - `librecrate-macos-aarch64.zip`
+
+Android APK signing is still manual (Step 2). Once the workflow's `verify` job
+is green, go to the draft release for the tag, attach `app-release.apk`, review
+the notes and assets, then click **Publish release**.
 
 ## Step 5: F-Droid
 
