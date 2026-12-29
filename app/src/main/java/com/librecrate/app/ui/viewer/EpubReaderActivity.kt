@@ -126,6 +126,17 @@ import java.util.Locale
 
 
 private const val TAG = "EpubReaderActivity"
+private const val STATE_LOCATOR = "locator_json"
+
+internal fun saveEpubLocator(outState: Bundle, locator: Locator) {
+    outState.putString(STATE_LOCATOR, locator.toJSON().toString())
+}
+
+internal fun restoreEpubLocator(savedInstanceState: Bundle?): Locator? =
+    savedInstanceState?.getString(STATE_LOCATOR)?.let { json ->
+        try { Locator.fromJSON(JSONObject(json)) } catch (_: Exception) { null }
+    }
+
 class EpubReaderActivity : FragmentActivity() {
     companion object {
         private const val EXTRA_FILE_PATH = "file_path"
@@ -154,12 +165,14 @@ class EpubReaderActivity : FragmentActivity() {
     private var targetSection: Int? = null
     private var initialFullscreen: Boolean = false
     private var fullscreenActive: Boolean = false
+    private var savedLocator: Locator? = null
     private var epubFile: File? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         documentId = intent?.getStringExtra(EXTRA_DOCUMENT_ID)
         documentId?.let { SessionStore.saveLastDocumentId(this, it) }
         targetSection = intent?.getIntExtra(EXTRA_TARGET_SECTION, -1)?.takeIf { it >= 0 }
         initialFullscreen = intent?.getBooleanExtra(EXTRA_FULLSCREEN, false) == true
+        savedLocator = restoreEpubLocator(savedInstanceState)
         val filePath = intent?.getStringExtra(EXTRA_FILE_PATH) ?: run { finish(); return }
         val file = File(filePath)
         if (!file.exists()) { finish(); return }
@@ -185,6 +198,7 @@ class EpubReaderActivity : FragmentActivity() {
                         epubFile = epubFile,
                         documentId = documentId,
                         targetSection = targetSection,
+                        savedLocator = savedLocator,
                         containerId = containerId,
                         activity = this@EpubReaderActivity,
                         initialFullscreen = initialFullscreen,
@@ -208,6 +222,14 @@ class EpubReaderActivity : FragmentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
+    override fun onSaveInstanceState(outState: Bundle) {
+        val fragment = supportFragmentManager.findFragmentById(containerId) as? EpubNavigatorFragment
+        fragment?.currentLocator?.value?.let { locator ->
+            saveEpubLocator(outState, locator)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onPause() {
         super.onPause()
         setImmersiveMode(window, false)
@@ -216,9 +238,10 @@ class EpubReaderActivity : FragmentActivity() {
         val locator = fragment.currentLocator.value
         val progression = locator.locations.progression ?: 0.0
         val percent = (progression * 100).toInt().coerceIn(1, 100)
-        lifecycleScope.launch(Dispatchers.IO) {
+        val locatorJson = locator.toJSON().toString()
+        lifecycleScope.launch(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
             val app = application as LibreCrateApplication
-            app.vaultRepository.setReadingPosition(docId, locator.toJSON().toString())
+            app.vaultRepository.setReadingPosition(docId, locatorJson)
             app.vaultRepository.setCurrentPage(docId, percent)
         }
     }
@@ -237,6 +260,7 @@ private fun EpubReaderHost(
     epubFile: File?,
     documentId: String?,
     targetSection: Int?,
+    savedLocator: Locator?,
     containerId: Int,
     activity: FragmentActivity,
     initialFullscreen: Boolean,
@@ -277,7 +301,7 @@ private fun EpubReaderHost(
                 }
             }
             publication = pub
-            val initialLocator = withContext(Dispatchers.IO) {
+            val initialLocator = savedLocator ?: withContext(Dispatchers.IO) {
                 documentId?.let { id ->
                     val docEntry = app.vaultRepository.getDocument(id)
                     docEntry?.readingPosition?.let { json ->
@@ -318,6 +342,7 @@ private fun EpubReaderHost(
             containerId = containerId,
             publication = publication,
             targetSection = targetSection,
+            restoredFromState = savedLocator != null,
             initialFullscreen = initialFullscreen,
             onBack = onBack,
             onToggleFavorite = onToggleFavorite,
@@ -333,6 +358,7 @@ private fun EpubReaderScreen(
     containerId: Int,
     publication: Publication?,
     targetSection: Int?,
+    restoredFromState: Boolean,
     initialFullscreen: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -435,7 +461,8 @@ private fun EpubReaderScreen(
             }
         }
     }
-    LaunchedEffect(targetSection, publication) {
+    LaunchedEffect(targetSection, publication, restoredFromState) {
+        if (restoredFromState) return@LaunchedEffect
         if (targetSection == null || publication == null) return@LaunchedEffect
         if (targetSection >= publication.readingOrder.size) return@LaunchedEffect
         val frag = activity?.supportFragmentManager?.findFragmentById(containerId) as? EpubNavigatorFragment ?: return@LaunchedEffect
