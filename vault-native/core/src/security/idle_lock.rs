@@ -14,7 +14,7 @@ impl Default for IdleLockConfig {
     fn default() -> Self {
         Self {
             timeout_seconds: Some(15 * 60),
-            lock_on_suspend: true,
+            lock_on_suspend: false,
             pause_while_reading: true,
         }
     }

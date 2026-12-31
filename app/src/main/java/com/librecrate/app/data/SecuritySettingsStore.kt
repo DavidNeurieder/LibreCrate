@@ -6,7 +6,7 @@ data class SecuritySettings(
     val autoLockEnabled: Boolean = true,
     val timeoutMinutes: Int = 15,
     val pauseWhileReading: Boolean = true,
-    val lockOnSuspend: Boolean = true,
+    val lockOnSuspend: Boolean = false,
 ) {
     val allowedTimeouts: List<Int> = listOf(5, 10, 15, 30, 60)
 
@@ -31,7 +31,7 @@ object SecuritySettingsStore {
             autoLockEnabled = prefs.getBoolean(KEY_AUTO_LOCK_ENABLED, true),
             timeoutMinutes = prefs.getInt(KEY_TIMEOUT_MINUTES, 15),
             pauseWhileReading = prefs.getBoolean(KEY_PAUSE_WHILE_READING, true),
-            lockOnSuspend = prefs.getBoolean(KEY_LOCK_ON_SUSPEND, true),
+            lockOnSuspend = prefs.getBoolean(KEY_LOCK_ON_SUSPEND, false),
         ).normalized()
     }
 

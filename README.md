@@ -23,7 +23,7 @@ Encrypted document vault for Android, Linux, macOS, and Windows — stores, view
 - **Six document types**: PDF, EPUB, PKPass (Apple Wallet passes), CBZ comics, Images, and Markdown notes
 - **Encryption at rest**: AES-256-GCM per-file encryption; master key wrapped via Argon2id + AES-256 Key Wrap (RFC 3394)
 - **Optional password**: Even with the device unlocked, content can't be read without the password
-- **Automatic idle locking**: configurable inactivity timeout (15 minutes by default; 5/10/15/30/60 minutes or off) with a 60-second warning, lock on screen off/suspend, active-reading pause (with a 4-hour cap), and manual "Lock now"
+- **Automatic idle locking**: configurable inactivity timeout (15 minutes by default; 5/10/15/30/60 minutes or off) with a 60-second warning, optional lock on screen off/suspend, active-reading pause (with a 4-hour cap), and manual "Lock now"
 - **No network**: Zero internet permission — your documents never leave the device
 - **Library view**: Grid/list, type filter, favorites, sort options, and reading-progress indicators
 - **Reading position**: Remembers last page for PDFs and comics, last location for EPUBs; shows "Page X of Y" / "% read" on cards

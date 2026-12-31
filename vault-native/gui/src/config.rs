@@ -11,11 +11,12 @@ pub struct SecuritySettings {
     pub timeout_minutes: Option<u32>,
     #[serde(default = "default_true")]
     pub pause_while_reading: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub lock_on_suspend: bool,
 }
 
 fn default_true() -> bool { true }
+fn default_false() -> bool { false }
 fn default_timeout_minutes() -> Option<u32> { Some(15) }
 
 impl Default for SecuritySettings {
@@ -24,7 +25,7 @@ impl Default for SecuritySettings {
             auto_lock_enabled: true,
             timeout_minutes: Some(15),
             pause_while_reading: true,
-            lock_on_suspend: true,
+            lock_on_suspend: false,
         }
     }
 }

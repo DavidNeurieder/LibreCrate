@@ -11,7 +11,7 @@ class SecuritySettingsTest {
         assertEquals(true, settings.autoLockEnabled)
         assertEquals(15, settings.timeoutMinutes)
         assertEquals(true, settings.pauseWhileReading)
-        assertEquals(true, settings.lockOnSuspend)
+        assertEquals(false, settings.lockOnSuspend)
         assertEquals(900L, settings.timeoutSeconds())
     }
 
