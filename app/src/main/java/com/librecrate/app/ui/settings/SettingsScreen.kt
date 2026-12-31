@@ -88,9 +88,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var screenshotsEnabled by remember { mutableStateOf(AppPreferencesStore.isScreenshotsEnabled(context)) }
-    val app = context.applicationContext as LibreCrateApplication
+    val app = context.applicationContext as? LibreCrateApplication
     var securitySettings by remember {
-        mutableStateOf(app.idleLockManager.currentSettings())
+        mutableStateOf(app?.idleLockManager?.currentSettings() ?: com.librecrate.app.data.SecuritySettingsStore.load(context))
     }
     var showTimeoutPicker by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(
@@ -526,7 +526,7 @@ fun SettingsScreen(
                             onCheckedChange = { enabled ->
                                 val next = securitySettings.copy(autoLockEnabled = enabled)
                                 securitySettings = next
-                                app.idleLockManager.applySettings(next)
+                                app?.idleLockManager?.applySettings(next) ?: com.librecrate.app.data.SecuritySettingsStore.save(context, next)
                             },
                         )
                     }
@@ -552,7 +552,7 @@ fun SettingsScreen(
                             onCheckedChange = { enabled ->
                                 val next = securitySettings.copy(pauseWhileReading = enabled)
                                 securitySettings = next
-                                app.idleLockManager.applySettings(next)
+                                app?.idleLockManager?.applySettings(next) ?: com.librecrate.app.data.SecuritySettingsStore.save(context, next)
                             },
                         )
                     }
@@ -567,13 +567,13 @@ fun SettingsScreen(
                             onCheckedChange = { enabled ->
                                 val next = securitySettings.copy(lockOnSuspend = enabled)
                                 securitySettings = next
-                                app.idleLockManager.applySettings(next)
+                                app?.idleLockManager?.applySettings(next) ?: com.librecrate.app.data.SecuritySettingsStore.save(context, next)
                             },
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { app.lockSession() },
+                        onClick = { app?.lockSession() },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Lock now")
@@ -596,7 +596,7 @@ fun SettingsScreen(
                                                 timeoutMinutes = minutes,
                                             )
                                             securitySettings = next
-                                            app.idleLockManager.applySettings(next)
+                                            app?.idleLockManager?.applySettings(next) ?: com.librecrate.app.data.SecuritySettingsStore.save(context, next)
                                             showTimeoutPicker = false
                                         }
                                         .padding(vertical = 8.dp),
