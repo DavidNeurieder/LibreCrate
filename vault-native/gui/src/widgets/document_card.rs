@@ -178,7 +178,7 @@ pub fn view<'a>(
                 .size(13)
                 .width(Length::Fill)
                 .height(Length::Fixed(36.0)),
-            meta,
+            column![meta].padding(Padding { top: 6.0, right: 0.0, bottom: 0.0, left: 0.0 }),
             row![
                 selection_marker,
                 text("").width(Length::Fill),
@@ -203,7 +203,7 @@ pub fn view<'a>(
     ]
     .spacing(0)
     .width(Length::Fill)
-    .height(Length::Fixed(290.0));
+    .height(Length::Fixed(296.0));
 
     let on_press = if selection_mode {
         library::Message::ToggleSelected(doc.id.clone())
@@ -214,7 +214,7 @@ pub fn view<'a>(
     mouse_area(
         container(card_content)
             .width(Length::FillPortion(1))
-            .height(Length::Fixed(290.0))
+            .height(Length::Fixed(296.0))
             .style(common::selectable_card_style(selected)),
     )
     .on_press(on_press)
