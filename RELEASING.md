@@ -168,11 +168,11 @@ cd ..
 .\packaging\windows\package-windows.ps1 `
   -GuiExe vault-native\target\release\librecrate-gui.exe `
   -CliExe vault-native\target\release\librecrate.exe `
-  -Version 0.7.0
+  -Version 0.8.0
 ```
 
 Outputs `out/releases/librecrate-windows-x86_64.zip` and
-`out/releases/librecrate-0.7.0-setup.exe` (NSIS installer, requires `makensis`).
+`out/releases/librecrate-0.8.0-setup.exe` (NSIS installer, requires `makensis`).
 
 ### Option E: macOS
 

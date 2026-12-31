@@ -1,8 +1,8 @@
 ; LibreCrate Windows installer (NSIS 3.x, per-user install, no admin required).
 ;
 ; Build via packaging/windows/package-windows.ps1, or directly:
-;   makensis /DVERSION=0.7.0 /DGUI_EXE=... /DHAS_CLI=0 /DCLI_EXE="" \
-;            /DOUTFILE=librecrate-0.7.0-setup.exe packaging\windows\librecrate.nsi
+;   makensis /DVERSION=0.8.0 /DGUI_EXE=... /DHAS_CLI=0 /DCLI_EXE="" \
+;            /DOUTFILE=librecrate-0.8.0-setup.exe packaging\windows\librecrate.nsi
 
 Unicode true
 
@@ -10,7 +10,7 @@ Unicode true
 
 !define APPNAME "LibreCrate"
 !ifndef VERSION
-  !define VERSION "0.7.0"
+  !define VERSION "0.8.0"
 !endif
 !ifndef GUI_EXE
   !define GUI_EXE "..\..\vault-native\target\release\librecrate-gui.exe"

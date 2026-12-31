@@ -43,6 +43,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+  <release version="0.8.0" date="2026-12-31">
+    <description>
+      <p>Fullscreen reading mode on Android (PDF/EPUB), Windows, macOS, and Linux with an auto-hiding HUD and preserved reading position. Fixed: EPUB now keeps its position when rotating the phone; Windows packaging and installer plus an automated tag-triggered release workflow for desktop GUI builds.</p>
+    </description>
+  </release>
   <release version="0.7.0" date="2026-12-19">
     <description>
       <p>Notes and editor overhaul: reliable autosave with save status and retry, dirty-back confirmation, encrypted draft recovery, inline find/replace, wiki links, tasks, daily notes, templates, revisions and a knowledge graph. Adds library cleanup, in-document search buttons, reproducible Android builds and dependency security updates.</p>

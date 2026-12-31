@@ -6,13 +6,13 @@
   .\packaging\windows\package-windows.ps1 `
     -GuiExe vault-native\target\release\librecrate-gui.exe `
     -CliExe vault-native\target\release\librecrate.exe `
-    -Version 0.7.0 `
+    -Version 0.8.0 `
     -OutDir out\releases
 #>
 param(
     [Parameter(Mandatory = $true)][string]$GuiExe,
     [string]$CliExe = "",
-    [string]$Version = "0.7.0",
+    [string]$Version = "0.8.0",
     [string]$OutDir = "",
     [string]$Makensis = ""
 )

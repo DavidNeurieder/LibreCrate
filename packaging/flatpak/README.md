@@ -31,7 +31,7 @@ flatpak run com.librecrate.app
 
 ## Notes
 
-- The manifest builds the `v0.7.0` tag; update `tag:` (or switch to a commit)
+- The manifest builds the `v0.8.0` tag; update `tag:` (or switch to a commit)
   for later releases.
 - File dialogs and opening documents rely on desktop portals
   (`GTK_USE_PORTAL=1`). If a host lacks portals, add `--filesystem=home` to
