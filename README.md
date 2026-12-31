@@ -23,6 +23,7 @@ Encrypted document vault for Android, Linux, macOS, and Windows — stores, view
 - **Six document types**: PDF, EPUB, PKPass (Apple Wallet passes), CBZ comics, Images, and Markdown notes
 - **Encryption at rest**: AES-256-GCM per-file encryption; master key wrapped via Argon2id + AES-256 Key Wrap (RFC 3394)
 - **Optional password**: Even with the device unlocked, content can't be read without the password
+- **Automatic idle locking**: configurable inactivity timeout (15 minutes by default; 5/10/15/30/60 minutes or off) with a 60-second warning, lock on screen off/suspend, active-reading pause (with a 4-hour cap), and manual "Lock now"
 - **No network**: Zero internet permission — your documents never leave the device
 - **Library view**: Grid/list, type filter, favorites, sort options, and reading-progress indicators
 - **Reading position**: Remembers last page for PDFs and comics, last location for EPUBs; shows "Page X of Y" / "% read" on cards
@@ -41,7 +42,7 @@ Encrypted document vault for Android, Linux, macOS, and Windows — stores, view
 - **Collections & Tags**: Organize documents into collections and tag them
 - **Backup/Restore**: Export and import encrypted backups from the GUI; imports merge into the existing library and recreate missing thumbnails
 - **Password change**: Change vault password from the settings screen
-- **Settings**: Theme selection, vault info, and security options
+- **Settings**: Theme selection, vault info, and security options including automatic locking, timeout, reading pause, suspend lock, and "Lock now"
 - **Fullscreen reading mode**: `F11` / the viewer Fullscreen button enter an immersive document view (navbar, toolbar, and side panels hidden) with a small auto-hiding HUD; `Escape` leaves it first, and the reading position, zoom, and open panels are restored afterwards
 
 ### CLI
@@ -89,7 +90,7 @@ Encrypted document vault for Android, Linux, macOS, and Windows — stores, view
 | File encryption | AES-256-GCM (12-byte IV, 128-bit tag) |
 | Password mode | Master key wrapped with password-derived key; device key deleted |
 | Device-key mode | Master key wrapped with per-device AES key (no password) |
-| Lock | Clears in-memory master key when app is backgrounded; requires password re-entry |
+| Lock | Automatic idle lock (15 min default, configurable) + manual lock; clears in-memory master key, SQLCipher connection, and sensitive UI/viewer state; requires password re-entry |
 | Backup | Encrypted Zip bundle with wrapped master key + DB + files |
 
 ## Project Structure
@@ -236,7 +237,7 @@ librecrate restore ~/my-vault -p "mypassword" ~/backup.librecrate-backup
 
 ## Known Limitations (current build)
 
-- **No idle auto-lock** — the vault locks only when the app is closed.
+- **Desktop suspend detection is best-effort** — OS sleep is inferred from a missed-tick gap; Android uses foreground/screen-off lifecycle callbacks.
 - **Barcodes are display-only** — passes show barcodes; there is no camera scanning.
 - **FTS after merge restore** — full-text search may not work immediately after restoring a backup via merge.
 

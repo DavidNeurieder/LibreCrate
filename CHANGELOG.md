@@ -2,6 +2,10 @@
 
 ## 0.8.0 (2026-12-31)
 
+### Security
+
+- **Automatic idle locking (desktop + Android)**: an unlocked vault now locks after a configurable inactivity timeout (15 minutes by default; 5, 10, 15, 30, or 60 minutes, or disabled) with a 60-second warning and a "Stay unlocked" / "Lock now" prompt. Settings also offer "Pause while reading" (active foreground reading only, with a hard 4-hour cap) and "Lock on system suspend / screen off", plus a manual "Lock now" action. Locking invalidates the session key and SQLCipher DB handle, clears sensitive in-memory UI/viewer state and app-owned decrypted temp files, and returns to the unlock screen. A shared pure monotonic-time policy in the Rust core drives both platforms (Android via UniFFI); desktop suspend detection uses a best-effort resume-time gap heuristic. Existing users get the 15-minute default and can disable or change it in Settings. Backups remain cross-compatible and the DB schema is unchanged.
+
 ### Android
 
 - **Fullscreen reading mode**: PDF and EPUB viewers gain a single **Fullscreen** overflow-menu toggle (with an **Exit fullscreen** HUD button), `BackHandler` priority in fullscreen, and a transient auto-hiding HUD (2.5 s inactivity, re-shown on tap). In fullscreen the top bar/scaffold padding is dropped, system bars/cutouts are hidden and restored, and the PDF/EPUB reading position is preserved. Backends stay cross-compatible (GUI, CLI, Android) and the DB schema is unchanged.

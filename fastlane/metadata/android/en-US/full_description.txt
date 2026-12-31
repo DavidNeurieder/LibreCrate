@@ -6,6 +6,7 @@
 <ul>
 <li>Store PDFs, EPUBs, Apple Wallet passes, CBZ comics, images, and notes</li>
 <li>Everything stays encrypted on your device, protected by your password</li>
+<li>Automatic idle locking with configurable timeout, warning, reading pause, and manual lock</li>
 <li>Built-in PDF reader with pinch-to-zoom and smooth scrolling</li>
 <li>Search your library, including the text inside documents</li>
 <li>Sort and filter to keep your library tidy</li>

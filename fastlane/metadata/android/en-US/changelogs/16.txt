@@ -1,2 +1,3 @@
 • Fullscreen reading mode for PDF/EPUB (overflow-menu toggle, auto-hiding HUD, back exits fullscreen)
 • Fixed: EPUB keeps its reading position when rotating the phone
+• Automatic idle locking: configure timeout, reading pause, and screen-off lock in Settings; manual "Lock now" also available
