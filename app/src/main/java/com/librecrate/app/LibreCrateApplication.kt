@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Bundle
 import com.librecrate.app.data.encryption.EncryptionManager
 import com.librecrate.app.data.import.DocumentImporter
+import com.librecrate.app.data.security.IdleLockManager
 import com.librecrate.app.data.vault.VaultRepository
 import com.librecrate.app.domain.BackupManager
 import com.librecrate.app.util.ErrorLogger
@@ -17,6 +18,8 @@ class LibreCrateApplication : Application() {
     lateinit var encryptionManager: EncryptionManager
         private set
     lateinit var vaultRepository: VaultRepository
+        private set
+    lateinit var idleLockManager: IdleLockManager
         private set
     val documentImporter: DocumentImporter by lazy {
         DocumentImporter(this, vaultRepository)
@@ -35,7 +38,10 @@ class LibreCrateApplication : Application() {
     suspend fun openVault(): Boolean {
         val masterKey = encryptionManager.getMasterKeyForSession() ?: return false
         val opened = vaultRepository.open(masterKey)
-        if (opened) _sessionLocked.value = false
+        if (opened) {
+            _sessionLocked.value = false
+            idleLockManager.onUnlock()
+        }
         return opened
     }
 
@@ -47,6 +53,7 @@ class LibreCrateApplication : Application() {
     fun lockSession() {
         encryptionManager.lock()
         vaultRepository.close()
+        idleLockManager.onLockComplete()
         _sessionLocked.value = true
     }
     override fun onCreate() {
@@ -54,6 +61,10 @@ class LibreCrateApplication : Application() {
         instance = this
         encryptionManager = EncryptionManager(this)
         vaultRepository = VaultRepository(this)
+        idleLockManager = IdleLockManager(this) { reason ->
+            lockSession()
+        }
+        idleLockManager.start()
         registerActivityLifecycleCallbacks(ActivityLifecycleLockCallbacks(this))
         ErrorLogger.installGlobalHandler(this)
     }

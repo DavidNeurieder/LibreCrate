@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.unit.dp
+import com.librecrate.app.LibreCrateApplication
 import com.librecrate.app.data.PageFitMode
 import com.librecrate.app.data.PdfPreferences
 import com.librecrate.app.data.PdfPreferencesStore
@@ -53,6 +54,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -98,6 +100,11 @@ fun ViewerScreen(
     val context = LocalContext.current
     val pdfPreferences = remember { mutableStateOf(PdfPreferencesStore.load(context)) }
 
+    DisposableEffect(context) {
+        val manager = (context.applicationContext as LibreCrateApplication).idleLockManager
+        manager.setReading(true)
+        onDispose { manager.setReading(false) }
+    }
     ImmersiveWindowEffect(isFullscreen)
     BackHandler(enabled = isFullscreen) { isFullscreen = false }
     if (showInfoDialog && document != null) {

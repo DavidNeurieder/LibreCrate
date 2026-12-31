@@ -4,6 +4,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,7 +12,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -22,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.navigation.compose.rememberNavController
 import com.librecrate.app.data.AppPreferencesStore
 import com.librecrate.app.ui.navigation.LibreCrateNavGraph
@@ -58,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     var isReady by remember { mutableStateOf(false) }
                     var startDestination by remember { mutableStateOf(Routes.LIBRARY) }
                     val sessionLocked by app.sessionLocked.collectAsState()
+                    val warningSeconds by app.idleLockManager.warningSeconds.collectAsState()
                     LaunchedEffect(Unit) {
                         startDestination = SessionRouting.startDestination(
                             isPasswordSet = app.encryptionManager.isPasswordSet(),
@@ -80,7 +86,32 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                     )
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    val remaining = warningSeconds
+                    if (isReady && !sessionLocked && remaining != null) {
+                        AlertDialog(
+                            onDismissRequest = { app.idleLockManager.dismissWarning() },
+                            title = { Text("Vault will lock soon") },
+                            text = { Text("Vault will lock in $remaining seconds.") },
+                            confirmButton = {
+                                TextButton(onClick = { app.idleLockManager.dismissWarning() }) {
+                                    Text("Stay unlocked")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { app.lockSession() }) {
+                                    Text("Lock now")
+                                }
+                            },
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onKeyEvent {
+                                app.idleLockManager.recordActivity()
+                                false
+                            },
+                    ) {
                         if (isReady) {
                             LibreCrateNavGraph(
                                 navController = navController,
@@ -98,6 +129,13 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_SCROLL) {
+            (application as LibreCrateApplication).idleLockManager.recordActivity()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         getSharedPreferences("app_preferences", MODE_PRIVATE)

@@ -413,6 +413,10 @@ fn parse_restore(doc: &DocumentRow) -> (f32, Option<JumpTarget>) {
 }
 
 impl State {
+    pub fn vault_arc(&self) -> Arc<Vault> {
+        self.vault.clone()
+    }
+
     /// Create the viewer with a configured default zoom (used when the document
     /// has no saved reading position).
     pub fn new(

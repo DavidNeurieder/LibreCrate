@@ -2,6 +2,67 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SecuritySettings {
+    #[serde(default = "default_true")]
+    pub auto_lock_enabled: bool,
+    /// Minutes. None/0 means never (when auto_lock_enabled is false or explicitly unset).
+    #[serde(default = "default_timeout_minutes")]
+    pub timeout_minutes: Option<u32>,
+    #[serde(default = "default_true")]
+    pub pause_while_reading: bool,
+    #[serde(default = "default_true")]
+    pub lock_on_suspend: bool,
+}
+
+fn default_true() -> bool { true }
+fn default_timeout_minutes() -> Option<u32> { Some(15) }
+
+impl Default for SecuritySettings {
+    fn default() -> Self {
+        Self {
+            auto_lock_enabled: true,
+            timeout_minutes: Some(15),
+            pause_while_reading: true,
+            lock_on_suspend: true,
+        }
+    }
+}
+
+impl SecuritySettings {
+    pub fn normalized(&self) -> Self {
+        let timeout_minutes = if self.auto_lock_enabled {
+            match self.timeout_minutes {
+                Some(5) | Some(10) | Some(15) | Some(30) | Some(60) => self.timeout_minutes,
+                _ => Some(15),
+            }
+        } else {
+            None
+        };
+        Self {
+            auto_lock_enabled: self.auto_lock_enabled,
+            timeout_minutes,
+            pause_while_reading: self.pause_while_reading,
+            lock_on_suspend: self.lock_on_suspend,
+        }
+    }
+
+    pub fn timeout_seconds(&self) -> Option<u64> {
+        let n = self.normalized();
+        if !n.auto_lock_enabled { return None; }
+        n.timeout_minutes.map(|m| m as u64 * 60)
+    }
+
+    pub fn to_idle_lock_config(&self) -> vault_native::security::idle_lock::IdleLockConfig {
+        let n = self.normalized();
+        vault_native::security::idle_lock::IdleLockConfig {
+            timeout_seconds: n.timeout_seconds(),
+            lock_on_suspend: n.lock_on_suspend,
+            pause_while_reading: n.pause_while_reading,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub vault_dir: Option<PathBuf>,
@@ -16,6 +77,9 @@ pub struct Config {
     /// User-saved library searches.
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
+    /// Automatic vault locking settings.
+    #[serde(default)]
+    pub security: SecuritySettings,
 }
 
 /// A named library search persisted in `config.toml`.
@@ -40,6 +104,7 @@ impl Default for Config {
             sort_desc: true,
             viewer_zoom: default_viewer_zoom(),
             saved_searches: Vec::new(),
+            security: SecuritySettings::default(),
         }
     }
 }
@@ -99,5 +164,7 @@ sort_desc = true
         assert_eq!(config.viewer_zoom, 1.0);
         assert!(config.saved_searches.is_empty());
         assert_eq!(config.theme, "dark");
+        assert!(config.security.auto_lock_enabled);
+        assert_eq!(config.security.timeout_minutes, Some(15));
     }
 }

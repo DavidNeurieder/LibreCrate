@@ -37,6 +37,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -55,8 +56,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.librecrate.app.LibreCrateApplication
 import com.librecrate.app.data.AppPreferencesStore
+import com.librecrate.app.data.SecuritySettings
 import com.librecrate.app.domain.BackupProgress
 import com.librecrate.app.util.ErrorLogger
 import java.text.SimpleDateFormat
@@ -84,6 +88,11 @@ fun SettingsScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var screenshotsEnabled by remember { mutableStateOf(AppPreferencesStore.isScreenshotsEnabled(context)) }
+    val app = context.applicationContext as LibreCrateApplication
+    var securitySettings by remember {
+        mutableStateOf(app.idleLockManager.currentSettings())
+    }
+    var showTimeoutPicker by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
@@ -496,6 +505,115 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+            SectionHeader("Security")
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                ),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Automatic locking", style = MaterialTheme.typography.bodyLarge)
+                        Switch(
+                            checked = securitySettings.autoLockEnabled,
+                            onCheckedChange = { enabled ->
+                                val next = securitySettings.copy(autoLockEnabled = enabled)
+                                securitySettings = next
+                                app.idleLockManager.applySettings(next)
+                            },
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Inactivity timeout", style = MaterialTheme.typography.bodyLarge)
+                        TextButton(onClick = { showTimeoutPicker = true }) {
+                            Text(if (securitySettings.autoLockEnabled) "${securitySettings.timeoutMinutes} min" else "Disabled")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Pause while reading", style = MaterialTheme.typography.bodyLarge)
+                        Switch(
+                            checked = securitySettings.pauseWhileReading,
+                            onCheckedChange = { enabled ->
+                                val next = securitySettings.copy(pauseWhileReading = enabled)
+                                securitySettings = next
+                                app.idleLockManager.applySettings(next)
+                            },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Lock on screen off / suspend", style = MaterialTheme.typography.bodyLarge)
+                        Switch(
+                            checked = securitySettings.lockOnSuspend,
+                            onCheckedChange = { enabled ->
+                                val next = securitySettings.copy(lockOnSuspend = enabled)
+                                securitySettings = next
+                                app.idleLockManager.applySettings(next)
+                            },
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { app.lockSession() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Lock now")
+                    }
+                }
+            }
+            if (showTimeoutPicker) {
+                AlertDialog(
+                    onDismissRequest = { showTimeoutPicker = false },
+                    title = { Text("Inactivity timeout") },
+                    text = {
+                        Column {
+                            SecuritySettings().allowedTimeouts.forEach { minutes ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val next = securitySettings.copy(
+                                                autoLockEnabled = true,
+                                                timeoutMinutes = minutes,
+                                            )
+                                            securitySettings = next
+                                            app.idleLockManager.applySettings(next)
+                                            showTimeoutPicker = false
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(
+                                        selected = securitySettings.autoLockEnabled && securitySettings.timeoutMinutes == minutes,
+                                        onClick = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("$minutes minutes")
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { showTimeoutPicker = false }) { Text("Close") } },
+                )
             }
             Spacer(modifier = Modifier.height(24.dp))
             AboutSection(context)

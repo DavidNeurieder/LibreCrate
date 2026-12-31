@@ -38,7 +38,7 @@ pub enum Screen {
     Viewer(screens::viewer::State),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum Message {
     FirstRun(screens::first_run::Message),
@@ -58,6 +58,13 @@ pub enum Message {
     WindowCloseRequested(iced::window::Id),
     ReaderZoomChanged(f32),
     SavedSearchesChanged(Vec<crate::config::SavedSearch>),
+    IdleTick,
+    UserActivity,
+    WindowFocused,
+    WindowUnfocused,
+    SecuritySettingsChanged(crate::config::SecuritySettings),
+    LockNow,
+    IdleWarningDismiss,
 }
 
 pub struct App {
@@ -74,10 +81,116 @@ pub struct App {
     pub previous_window_mode: Option<iced::window::Mode>,
     /// File passed on the command line, opened once the vault is unlocked.
     pub pending_open: Option<PathBuf>,
+    pub idle_lock: vault_native::security::idle_lock::IdleLockState,
+    pub idle_warning: Option<u64>,
 }
 
 const VIEWER_CACHE_MAX: usize = 2;
 const VIEWER_SCROLL_STEP: f32 = 50.0;
+
+fn now_ms() -> u64 {
+    // Monotonic clock anchored at process start.
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    start.elapsed().as_millis() as u64
+}
+
+/// Detects a desktop sleep/resume gap between periodic ticks (best-effort on
+/// platforms without a portable suspend event).
+fn check_resume_gap(app: &mut App, now: u64) -> Task<Message> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
+    let previous = LAST_TICK_MS.swap(now, Ordering::Relaxed);
+    if previous > 0
+        && now.saturating_sub(previous) > 60_000
+        && app.idle_lock.config().lock_on_suspend
+    {
+        use vault_native::security::idle_lock::{IdleLockEvent, LifecycleEvent};
+        let _ = app.idle_lock.handle_event(IdleLockEvent::Lifecycle(LifecycleEvent::SystemSuspended), previous);
+        let action = app.idle_lock.handle_event(IdleLockEvent::Lifecycle(LifecycleEvent::SystemResumed), now);
+        return apply_idle_action(app, action);
+    }
+    Task::none()
+}
+
+fn is_unlocked_screen(app: &App) -> bool {
+    matches!(app.screen, Screen::Library(_) | Screen::Settings(_) | Screen::Export(_) | Screen::ExportDocs(_) | Screen::Viewer(_))
+}
+
+fn lock_vault(app: &mut App, reason: vault_native::security::idle_lock::LockReason) -> Task<Message> {
+    use vault_native::security::idle_lock::LockReason;
+    let message = match reason {
+        LockReason::Manual => "Vault locked.",
+        LockReason::Timeout => "Vault locked due to inactivity.",
+        LockReason::BackgroundTimeout => "Vault locked after inactivity in background.",
+        LockReason::SuspendResume => "Vault locked after system resume.",
+    };
+    // Persist viewer position best-effort before dropping state.
+    if let Screen::Viewer(state) = &mut app.screen {
+        state.persist_now();
+    }
+    // Drop cached viewer state (holds PdfHandle/temp dirs).
+    app.viewer_cache.clear();
+    app.pending_open = None;
+    app.idle_warning = None;
+    app.idle_lock.mark_locked();
+
+    // Best-effort close DB and clear in-memory vault state.
+    let vault = match &app.screen {
+        Screen::Library(s) => Some(s.vault.clone()),
+        Screen::Settings(s) => Some(s.vault.clone()),
+        Screen::Export(s) => Some(s.vault.clone()),
+        Screen::ExportDocs(s) => Some(s.vault.clone()),
+        Screen::Viewer(s) => Some(s.vault_arc()),
+        _ => None,
+    };
+    if let Some(vault) = vault {
+        // lock() closes DB and zeroizes key; also drop decrypted temp files handled by drop paths.
+        let _ = vault.db.lock();
+    }
+
+    // Leave fullscreen reading mode if active.
+    let mut tasks: Vec<Task<Message>> = Vec::new();
+    if app.fullscreen {
+        app.fullscreen = false;
+        let mode = app.previous_window_mode.take().unwrap_or(iced::window::Mode::Windowed);
+        tasks.push(iced::window::latest().and_then(move |id| iced::window::set_mode(id, mode)));
+    }
+
+    let mut unlock = screens::unlock::State::new();
+    unlock.error = Some(message.to_string());
+    app.screen = Screen::Unlock(unlock);
+    Task::batch(tasks)
+}
+
+fn apply_idle_action(app: &mut App, action: vault_native::security::idle_lock::IdleLockAction) -> Task<Message> {
+    match action {
+        vault_native::security::idle_lock::IdleLockAction::None => Task::none(),
+        vault_native::security::idle_lock::IdleLockAction::ShowWarning { seconds_remaining } => {
+            app.idle_warning = Some(seconds_remaining);
+            Task::none()
+        }
+        vault_native::security::idle_lock::IdleLockAction::HideWarning => {
+            app.idle_warning = None;
+            Task::none()
+        }
+        vault_native::security::idle_lock::IdleLockAction::LockNow { reason } => lock_vault(app, reason),
+    }
+}
+
+fn note_idle_event(app: &mut App, event: vault_native::security::idle_lock::IdleLockEvent) -> Task<Message> {
+    if !is_unlocked_screen(app) {
+        // Keep state coherent when locked.
+        if matches!(event, vault_native::security::idle_lock::IdleLockEvent::ManualLock) {
+            // already locked-ish; just show unlock
+            let unlock = screens::unlock::State::new();
+            app.screen = Screen::Unlock(unlock);
+        }
+        return Task::none();
+    }
+    let action = app.idle_lock.handle_event(event, now_ms());
+    apply_idle_action(app, action)
+}
 
 /// First non-flag command-line argument that points at an existing path.
 fn pending_open_from_args(args: impl Iterator<Item = String>) -> Option<PathBuf> {
@@ -93,6 +206,10 @@ pub fn boot() -> (App, Task<Message>) {
 
     let dnd = dnd::Dnd::new();
     let dnd_pending = dnd.pending();
+    let idle_lock = vault_native::security::idle_lock::IdleLockState::new(
+        config.security.to_idle_lock_config(),
+        now_ms(),
+    );
 
     let vault_exists = config
         .vault_dir
@@ -133,6 +250,8 @@ pub fn boot() -> (App, Task<Message>) {
                 fullscreen: false,
                 previous_window_mode: None,
                 pending_open,
+                idle_lock,
+                idle_warning: None,
             },
             {
                 #[cfg(target_os = "linux")]
@@ -158,6 +277,8 @@ pub fn boot() -> (App, Task<Message>) {
                 fullscreen: false,
                 previous_window_mode: None,
                 pending_open,
+                idle_lock,
+                idle_warning: None,
             },
             {
                 #[cfg(target_os = "linux")]
@@ -229,7 +350,24 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             }
             Task::none()
         }
-        Message::Navigate(nav) => handle_navigation(app, nav),
+        Message::Navigate(nav) => {
+            let was_unlocked = is_unlocked_screen(app);
+            let task = handle_navigation(app, nav);
+            if !was_unlocked && is_unlocked_screen(app) {
+                app.idle_lock.mark_unlocked(now_ms());
+                app.idle_warning = None;
+            }
+            // Opening viewer counts as activity / reading session.
+            if is_unlocked_screen(app) {
+                let _ = app.idle_lock.handle_event(vault_native::security::idle_lock::IdleLockEvent::Activity(vault_native::security::idle_lock::ActivityKind::Navigation), now_ms());
+                if matches!(app.screen, Screen::Viewer(_)) {
+                    let _ = app.idle_lock.handle_event(vault_native::security::idle_lock::IdleLockEvent::Reading(vault_native::security::idle_lock::ReadingEvent::Started), now_ms());
+                } else {
+                    let _ = app.idle_lock.handle_event(vault_native::security::idle_lock::IdleLockEvent::Reading(vault_native::security::idle_lock::ReadingEvent::Stopped), now_ms());
+                }
+            }
+            task
+        },
         Message::WindowCloseRequested(id) => {
             if let Screen::Viewer(state) = &mut app.screen {
                 state.persist_now();
@@ -272,6 +410,44 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
                 tracing::warn!("Could not persist saved searches: {error}");
             }
             Task::none()
+        }
+        Message::IdleTick => {
+            if !is_unlocked_screen(app) { return Task::none(); }
+            let now = now_ms();
+            let resume_task = check_resume_gap(app, now);
+            if app.idle_lock.is_locked() {
+                return resume_task;
+            }
+            let action = app.idle_lock.evaluate(now);
+            Task::batch([resume_task, apply_idle_action(app, action)])
+        }
+        Message::UserActivity => {
+            let kind = if matches!(app.screen, Screen::Viewer(_)) {
+                vault_native::security::idle_lock::ActivityKind::ReadingInteraction
+            } else {
+                vault_native::security::idle_lock::ActivityKind::PointerClick
+            };
+            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::Activity(kind))
+        }
+        Message::WindowFocused => {
+            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::Lifecycle(vault_native::security::idle_lock::LifecycleEvent::WindowFocused))
+        }
+        Message::WindowUnfocused => {
+            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::Lifecycle(vault_native::security::idle_lock::LifecycleEvent::WindowUnfocused))
+        }
+        Message::SecuritySettingsChanged(settings) => {
+            app.config.security = settings.normalized();
+            if let Err(error) = app.config.save() {
+                tracing::warn!("Could not persist security settings: {error}");
+            }
+            let action = app.idle_lock.handle_event(vault_native::security::idle_lock::IdleLockEvent::ConfigChanged(app.config.security.to_idle_lock_config()), now_ms());
+            apply_idle_action(app, action)
+        }
+        Message::LockNow => {
+            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::ManualLock)
+        }
+        Message::IdleWarningDismiss => {
+            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::Activity(vault_native::security::idle_lock::ActivityKind::PointerClick))
         }
         Message::ReaderZoomChanged(zoom) => {
             app.config.viewer_zoom = zoom;
@@ -361,7 +537,7 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
             }
         }
         Navigation::Settings(vault) => {
-            let state = screens::settings::State::new(vault, app.theme);
+            let state = screens::settings::State::new(vault, app.theme, app.config.security.clone());
             app.screen = Screen::Settings(state);
             Task::none()
         }
@@ -428,7 +604,10 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    match &app.screen {
+    use iced::widget::{button, column, container, row, text};
+    use iced::Length;
+
+    let base = match &app.screen {
         Screen::FirstRun(state) => state.view().map(Message::FirstRun),
         Screen::Unlock(state) => state.view().map(Message::Unlock),
         Screen::Library(state) => state.view().map(Message::Library),
@@ -436,13 +615,36 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Screen::Export(state) => state.view().map(Message::Export),
         Screen::ExportDocs(state) => state.view().map(Message::ExportDocs),
         Screen::Viewer(state) => state.view().map(Message::Viewer),
-    }
+    };
+    let Some(seconds) = app.idle_warning else {
+        return base;
+    };
+    let banner = container(
+        row![
+            text(format!("Vault will lock in {seconds} seconds.")).size(14),
+            button("Stay unlocked").on_press(Message::IdleWarningDismiss),
+            button("Lock now").on_press(Message::LockNow),
+        ]
+        .spacing(12)
+        .align_y(iced::Alignment::Center),
+    )
+    .padding(10)
+    .width(Length::Fill)
+    .style(|theme: &iced::Theme| container::Style {
+        background: Some(iced::Background::Color(crate::theme::tokens(theme).surface_raised)),
+        ..Default::default()
+    });
+    column![banner, base].into()
 }
 
 pub fn subscription(state: &App) -> Subscription<Message> {
     let mut subs: Vec<Subscription<Message>> = Vec::new();
     subs.push(iced::event::listen_with(drop_event_handler));
     subs.push(iced::window::close_requests().map(Message::WindowCloseRequested));
+    subs.push(iced::event::listen_with(activity_event_handler));
+    if is_unlocked_screen(state) {
+        subs.push(iced::time::every(std::time::Duration::from_secs(10)).map(|_| Message::IdleTick));
+    }
 
     if matches!(&state.screen, Screen::Library(_)) {
         subs.push(iced::event::listen_with(library_keyboard_handler));
@@ -499,6 +701,21 @@ fn drop_event_handler(
         iced::Event::Window(iced::window::Event::FileDropped(path)) => {
             Some(Message::FileDropped(path))
         }
+        _ => None,
+    }
+}
+
+fn activity_event_handler(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { .. }) => Some(Message::UserActivity),
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => Some(Message::UserActivity),
+        iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. }) => Some(Message::UserActivity),
+        iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+        iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::WindowUnfocused),
         _ => None,
     }
 }
@@ -691,6 +908,8 @@ mod tests {
             fullscreen: false,
             previous_window_mode: None,
             pending_open: None,
+            idle_lock: vault_native::security::idle_lock::IdleLockState::new(Config::default().security.to_idle_lock_config(), now_ms()),
+            idle_warning: None,
         };
         let task = update(&mut app, Message::Navigate(Navigation::FirstRun));
         assert!(matches!(&app.screen, Screen::FirstRun(_)));
@@ -893,6 +1112,8 @@ mod tests {
             fullscreen: false,
             previous_window_mode: None,
             pending_open: None,
+            idle_lock: vault_native::security::idle_lock::IdleLockState::new(Config::default().security.to_idle_lock_config(), now_ms()),
+            idle_warning: None,
         };
         let task = update(&mut app, Message::WindowCloseRequested(wid()));
         assert!(task.units() > 0);
@@ -961,6 +1182,8 @@ mod tests {
             fullscreen: false,
             previous_window_mode: None,
             pending_open: None,
+            idle_lock: vault_native::security::idle_lock::IdleLockState::new(Config::default().security.to_idle_lock_config(), now_ms()),
+            idle_warning: None,
         }
     }
 

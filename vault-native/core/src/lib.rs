@@ -6,6 +6,7 @@ pub mod format;
 pub mod kdf;
 pub mod merge;
 pub mod pdf;
+pub mod security;
 pub mod types;
 pub mod vault_ops;
 

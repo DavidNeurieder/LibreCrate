@@ -1449,3 +1449,153 @@ pub fn branch_b_fresh_install(
         std::path::Path::new(&files_dir),
     )
 }
+
+// ---------------------------------------------------------------------------
+// Idle lock policy — shared state machine exposed to Android via UniFFI
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum IdleLockActionKind {
+    None,
+    ShowWarning,
+    HideWarning,
+    LockNow,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct IdleLockDecision {
+    pub action: IdleLockActionKind,
+    pub seconds_remaining: Option<u64>,
+    pub reason: Option<String>,
+}
+
+#[derive(uniffi::Object)]
+pub struct IdleLockPolicy {
+    inner: std::sync::Mutex<crate::security::idle_lock::IdleLockState>,
+}
+
+#[uniffi::export]
+impl IdleLockPolicy {
+    #[uniffi::constructor]
+    pub fn new(
+        timeout_seconds: Option<u64>,
+        lock_on_suspend: bool,
+        pause_while_reading: bool,
+        now_ms: u64,
+    ) -> Self {
+        let config = crate::security::idle_lock::IdleLockConfig {
+            timeout_seconds,
+            lock_on_suspend,
+            pause_while_reading,
+        };
+        Self {
+            inner: std::sync::Mutex::new(crate::security::idle_lock::IdleLockState::new(config, now_ms)),
+        }
+    }
+
+    pub fn set_config(
+        &self,
+        timeout_seconds: Option<u64>,
+        lock_on_suspend: bool,
+        pause_while_reading: bool,
+        now_ms: u64,
+    ) -> IdleLockDecision {
+        let cfg = crate::security::idle_lock::IdleLockConfig {
+            timeout_seconds,
+            lock_on_suspend,
+            pause_while_reading,
+        };
+        let action = self.inner.lock().unwrap().handle_event(
+            crate::security::idle_lock::IdleLockEvent::ConfigChanged(cfg),
+            now_ms,
+        );
+        into_decision(action)
+    }
+
+    pub fn record_activity(&self, now_ms: u64) -> IdleLockDecision {
+        let action = self.inner.lock().unwrap().handle_event(
+            crate::security::idle_lock::IdleLockEvent::Activity(
+                crate::security::idle_lock::ActivityKind::ReadingInteraction,
+            ),
+            now_ms,
+        );
+        into_decision(action)
+    }
+
+    pub fn set_reading(&self, active: bool, now_ms: u64) -> IdleLockDecision {
+        let event = crate::security::idle_lock::IdleLockEvent::Reading(if active {
+            crate::security::idle_lock::ReadingEvent::Started
+        } else {
+            crate::security::idle_lock::ReadingEvent::Stopped
+        });
+        into_decision(self.inner.lock().unwrap().handle_event(event, now_ms))
+    }
+
+    pub fn set_foreground(&self, foreground: bool, now_ms: u64) -> IdleLockDecision {
+        let event = crate::security::idle_lock::IdleLockEvent::Lifecycle(if foreground {
+            crate::security::idle_lock::LifecycleEvent::AppForegrounded
+        } else {
+            crate::security::idle_lock::LifecycleEvent::AppBackgrounded
+        });
+        into_decision(self.inner.lock().unwrap().handle_event(event, now_ms))
+    }
+
+    pub fn set_screen_on(&self, on: bool, now_ms: u64) -> IdleLockDecision {
+        let event = crate::security::idle_lock::IdleLockEvent::Lifecycle(if on {
+            crate::security::idle_lock::LifecycleEvent::ScreenOn
+        } else {
+            crate::security::idle_lock::LifecycleEvent::ScreenOff
+        });
+        into_decision(self.inner.lock().unwrap().handle_event(event, now_ms))
+    }
+
+    pub fn manual_lock(&self, now_ms: u64) -> IdleLockDecision {
+        into_decision(self.inner.lock().unwrap().handle_event(
+            crate::security::idle_lock::IdleLockEvent::ManualLock,
+            now_ms,
+        ))
+    }
+
+    pub fn mark_unlocked(&self, now_ms: u64) {
+        self.inner.lock().unwrap().mark_unlocked(now_ms);
+    }
+
+    pub fn evaluate(&self, now_ms: u64) -> IdleLockDecision {
+        into_decision(self.inner.lock().unwrap().evaluate(now_ms))
+    }
+
+    pub fn warning_visible(&self) -> bool {
+        self.inner.lock().unwrap().warning_visible()
+    }
+
+    pub fn next_deadline_ms(&self) -> Option<u64> {
+        self.inner.lock().unwrap().next_deadline_ms()
+    }
+}
+
+fn into_decision(action: crate::security::idle_lock::IdleLockAction) -> IdleLockDecision {
+    match action {
+        crate::security::idle_lock::IdleLockAction::None => IdleLockDecision {
+            action: IdleLockActionKind::None,
+            seconds_remaining: None,
+            reason: None,
+        },
+        crate::security::idle_lock::IdleLockAction::ShowWarning { seconds_remaining } => {
+            IdleLockDecision {
+                action: IdleLockActionKind::ShowWarning,
+                seconds_remaining: Some(seconds_remaining),
+                reason: None,
+            }
+        }
+        crate::security::idle_lock::IdleLockAction::HideWarning => IdleLockDecision {
+            action: IdleLockActionKind::HideWarning,
+            seconds_remaining: None,
+            reason: None,
+        },
+        crate::security::idle_lock::IdleLockAction::LockNow { reason } => IdleLockDecision {
+            action: IdleLockActionKind::LockNow,
+            seconds_remaining: None,
+            reason: Some(format!("{reason:?}")),
+        },
+    }
+}
