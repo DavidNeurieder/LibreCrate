@@ -1,26 +1,28 @@
 package com.librecrate.app
-import android.app.Activity
 import android.app.Application
-import android.os.Bundle
 import com.librecrate.app.data.encryption.EncryptionManager
 import com.librecrate.app.data.import.DocumentImporter
 import com.librecrate.app.data.security.IdleLockManager
 import com.librecrate.app.data.vault.VaultRepository
 import com.librecrate.app.domain.BackupManager
 import com.librecrate.app.util.ErrorLogger
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 
 class LibreCrateApplication : Application() {
-    lateinit var encryptionManager: EncryptionManager
-        private set
-    lateinit var vaultRepository: VaultRepository
-        private set
-    lateinit var idleLockManager: IdleLockManager
-        private set
+    private val encryptionManagerLazy = lazy { EncryptionManager(this) }
+    val encryptionManager: EncryptionManager by encryptionManagerLazy
+
+    private val vaultRepositoryLazy = lazy { VaultRepository(this) }
+    val vaultRepository: VaultRepository by vaultRepositoryLazy
+
+    private val idleLockManagerLazy = lazy {
+        IdleLockManager(this) { _ -> lockSession() }.also { it.start() }
+    }
+    val idleLockManager: IdleLockManager by idleLockManagerLazy
+
     val documentImporter: DocumentImporter by lazy {
         DocumentImporter(this, vaultRepository)
     }
@@ -51,37 +53,28 @@ class LibreCrateApplication : Application() {
      * password again when the app is brought back to the foreground.
      */
     fun lockSession() {
-        encryptionManager.lock()
-        vaultRepository.close()
-        idleLockManager.onLockComplete()
+        if (encryptionManagerLazy.isInitialized()) encryptionManager.lock()
+        if (vaultRepositoryLazy.isInitialized()) vaultRepository.close()
+        if (idleLockManagerLazy.isInitialized()) {
+            idleLockManager.onLockComplete()
+        }
         _sessionLocked.value = true
     }
+
+    fun isIdleLockManagerInitialized(): Boolean = idleLockManagerLazy.isInitialized()
+    fun isEncryptionManagerInitialized(): Boolean = encryptionManagerLazy.isInitialized()
+
     override fun onCreate() {
         super.onCreate()
         instance = this
-        encryptionManager = EncryptionManager(this)
-        vaultRepository = VaultRepository(this)
-        idleLockManager = IdleLockManager(this) { reason ->
-            lockSession()
-        }
-        idleLockManager.start()
-        registerActivityLifecycleCallbacks(ActivityLifecycleLockCallbacks(this))
+        // Encryption/vault/idle-lock components are lazily initialized on first
+        // use so the unlock screen can render before libvault_native.so is loaded.
         ErrorLogger.installGlobalHandler(this)
     }
+
     companion object {
         lateinit var instance: LibreCrateApplication
             private set
         private const val TAG = "LibreCrateApp"
     }
-}
-private class ActivityLifecycleLockCallbacks(
-    private val app: LibreCrateApplication,
-) : Application.ActivityLifecycleCallbacks {
-    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-    override fun onActivityStarted(activity: Activity) = Unit
-    override fun onActivityResumed(activity: Activity) = Unit
-    override fun onActivityPaused(activity: Activity) = Unit
-    override fun onActivityStopped(activity: Activity) = Unit
-    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-    override fun onActivityDestroyed(activity: Activity) = Unit
 }

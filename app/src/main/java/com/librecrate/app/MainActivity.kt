@@ -60,34 +60,39 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     val navController = rememberNavController()
-                    var isReady by remember { mutableStateOf(false) }
-                    var startDestination by remember { mutableStateOf(Routes.LIBRARY) }
-                    val sessionLocked by app.sessionLocked.collectAsState()
-                    val warningSeconds by app.idleLockManager.warningSeconds.collectAsState()
-                    LaunchedEffect(Unit) {
-                        startDestination = SessionRouting.startDestination(
-                            isPasswordSet = app.encryptionManager.isPasswordSet(),
-                            hasSessionKey = app.encryptionManager.getMasterKeyForSession() != null,
+                    val startDestination = remember {
+                        // File-only check: avoids loading libvault_native.so before first frame.
+                        SessionRouting.startDestination(
+                            isPasswordSet = com.librecrate.app.data.encryption.EncryptionManager.isPasswordConfigured(app),
+                            hasSessionKey = false,
                         )
-                        isReady = true
+                    }
+                    val sessionLocked by app.sessionLocked.collectAsState()
+                    val warningSeconds by if (app.isIdleLockManagerInitialized()) {
+                        app.idleLockManager.warningSeconds.collectAsState()
+                    } else {
+                        remember { mutableStateOf<Long?>(null) }
                     }
                     // The session key lives only in memory. After process death (e.g.
                     // Android profile/user switch) the nav back stack can be restored
                     // to the library while the vault is closed and empty — force unlock.
                     PromptForPasswordOnRelock(
-                        isReady = isReady,
+                        isReady = true,
                         sessionLocked = sessionLocked,
-                        isPasswordSet = { app.encryptionManager.isPasswordSet() },
-                        hasSessionKey = { app.encryptionManager.getMasterKeyForSession() != null },
+                        isPasswordSet = { com.librecrate.app.data.encryption.EncryptionManager.isPasswordConfigured(app) },
+                        hasSessionKey = { app.isEncryptionManagerInitialized() && app.encryptionManager.getMasterKeyForSession() != null },
                         onPrompt = {
-                            navController.navigate(Routes.UNLOCK) {
-                                popUpTo(navController.graph.id) { inclusive = true }
-                                launchSingleTop = true
+                            val current = navController.currentBackStackEntry?.destination?.route
+                            if (current != Routes.UNLOCK) {
+                                navController.navigate(Routes.UNLOCK) {
+                                    popUpTo(navController.graph.id) { inclusive = true }
+                                    launchSingleTop = true
+                                }
                             }
                         },
                     )
                     val remaining = warningSeconds
-                    if (isReady && !sessionLocked && remaining != null) {
+                    if (!sessionLocked && remaining != null) {
                         AlertDialog(
                             onDismissRequest = { app.idleLockManager.dismissWarning() },
                             title = { Text("Vault will lock soon") },
@@ -108,22 +113,20 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .onKeyEvent {
-                                app.idleLockManager.recordActivity()
+                                if (app.isIdleLockManagerInitialized()) app.idleLockManager.recordActivity()
                                 false
                             },
                     ) {
-                        if (isReady) {
-                            LibreCrateNavGraph(
-                                navController = navController,
-                                startDestination = startDestination,
-                                onUnlocked = { /* handled in NavGraph */ },
-                                pendingImportUris = pendingImportUris.value,
-                                pendingSharedText = pendingSharedText.value,
-                                onPendingImportConsumed = { pendingImportUris.value = emptyList() },
-                                onPendingSharedTextConsumed = { pendingSharedText.value = null },
-                                onImportUrisSelected = { pendingImportUris.value = it },
-                            )
-                        }
+                        LibreCrateNavGraph(
+                            navController = navController,
+                            startDestination = startDestination,
+                            onUnlocked = { /* handled in NavGraph */ },
+                            pendingImportUris = pendingImportUris.value,
+                            pendingSharedText = pendingSharedText.value,
+                            onPendingImportConsumed = { pendingImportUris.value = emptyList() },
+                            onPendingSharedTextConsumed = { pendingSharedText.value = null },
+                            onImportUrisSelected = { pendingImportUris.value = it },
+                        )
                     }
                 }
             }
@@ -131,7 +134,8 @@ class MainActivity : ComponentActivity() {
     }
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_SCROLL) {
-            (application as LibreCrateApplication).idleLockManager.recordActivity()
+            val app = application as LibreCrateApplication
+            if (app.isIdleLockManagerInitialized()) app.idleLockManager.recordActivity()
         }
         return super.dispatchTouchEvent(ev)
     }

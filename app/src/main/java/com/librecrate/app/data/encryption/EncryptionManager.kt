@@ -28,5 +28,16 @@ class EncryptionManager(context: Context) : KeyManager {
 
     companion object {
         private const val KEY_DIR = "encryption"
+        private const val SALT_FILE = "salt"
+        private const val WRAPPED_KEY_FILE = "wrapped_master_key"
+
+        /**
+         * File-only check that avoids constructing the Rust/UniFFI key manager
+         * (and loading the native library) during app startup.
+         */
+        fun isPasswordConfigured(context: Context): Boolean {
+            val dir = File(context.filesDir, KEY_DIR)
+            return File(dir, SALT_FILE).exists() && File(dir, WRAPPED_KEY_FILE).exists()
+        }
     }
 }
