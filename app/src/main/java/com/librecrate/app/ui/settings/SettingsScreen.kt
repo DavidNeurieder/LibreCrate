@@ -506,8 +506,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(24.dp))
-            SectionHeader("Security")
+            Spacer(modifier = Modifier.height(12.dp))
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
