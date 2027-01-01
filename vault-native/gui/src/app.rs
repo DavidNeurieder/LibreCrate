@@ -160,6 +160,7 @@ fn lock_vault(app: &mut App, reason: vault_native::security::idle_lock::LockReas
     let mut unlock = screens::unlock::State::new();
     unlock.error = Some(message.to_string());
     app.screen = Screen::Unlock(unlock);
+    tasks.push(screens::unlock::State::focus_password());
     Task::batch(tasks)
 }
 
@@ -239,6 +240,7 @@ pub fn boot() -> (App, Task<Message>) {
 
     if vault_exists {
         let unlock = screens::unlock::State::new();
+        let focus_task = screens::unlock::State::focus_password();
         (
             App {
                 screen: Screen::Unlock(unlock),
@@ -256,11 +258,12 @@ pub fn boot() -> (App, Task<Message>) {
             {
                 #[cfg(target_os = "linux")]
                 {
-                    xid_task.map(Message::WindowReady)
+                    Task::batch([xid_task.map(Message::WindowReady), focus_task])
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
-                    xid_task.discard()
+                    let _ = xid_task;
+                    focus_task
                 }
             },
         )

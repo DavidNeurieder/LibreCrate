@@ -27,6 +27,8 @@ pub struct State {
 }
 
 impl State {
+    const PASSWORD_INPUT_ID: &'static str = "unlock-password";
+
     pub fn new() -> Self {
         let config = Config::load();
         let vault_exists = config
@@ -45,6 +47,10 @@ impl State {
             loading: false,
             vault_exists,
         }
+    }
+
+    pub fn focus_password() -> Task<crate::app::Message> {
+        iced::widget::operation::focus(iced::widget::Id::new(Self::PASSWORD_INPUT_ID))
     }
 
     pub fn update(&mut self, message: Message) -> Task<crate::app::Message> {
@@ -108,13 +114,14 @@ impl State {
                 column![
                     text("LibreCrate").size(32),
                     text("Enter your master password to unlock.").size(14),
-                    common::secure_field(
+                    common::secure_field_id(
                         "Master password",
                         &self.password,
                         self.show_password,
                         Message::PasswordChanged,
                         Message::ToggleShowPassword,
                         Some(Message::Submit),
+                        Some(iced::widget::Id::new(Self::PASSWORD_INPUT_ID)),
                     ),
                     if let Some(ref err) = self.error {
                         text(err)

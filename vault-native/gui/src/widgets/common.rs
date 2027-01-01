@@ -330,13 +330,30 @@ pub fn secure_field<'a, Message: Clone + 'a>(
     on_toggle: Message,
     on_submit: Option<Message>,
 ) -> Element<'a, Message> {
+    secure_field_id(placeholder, value, show, on_input, on_toggle, on_submit, None)
+}
+
+/// A password input field with a show/hide toggle button and optional input ID.
+pub fn secure_field_id<'a, Message: Clone + 'a>(
+    placeholder: &'a str,
+    value: &'a str,
+    show: bool,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_toggle: Message,
+    on_submit: Option<Message>,
+    id: Option<iced::widget::Id>,
+) -> Element<'a, Message> {
     let label = if show { "Hide" } else { "Show" };
+    let mut input = text_input(placeholder, value)
+        .secure(!show)
+        .on_input(on_input)
+        .on_submit_maybe(on_submit)
+        .width(Length::Fill);
+    if let Some(id) = id {
+        input = input.id(id);
+    }
     row![
-        text_input(placeholder, value)
-            .secure(!show)
-            .on_input(on_input)
-            .on_submit_maybe(on_submit)
-            .width(Length::Fill),
+        input,
         button(text(label).size(12))
             .on_press(on_toggle)
             .padding(Padding::new(6.0).horizontal(10.0))
