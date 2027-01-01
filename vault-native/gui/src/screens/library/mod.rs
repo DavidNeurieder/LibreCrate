@@ -431,16 +431,16 @@ impl State {
     fn sorted_documents(docs: &mut [DocumentRow], sort: SortOption) {
         match sort {
             SortOption::RecentlyOpened => {
-                docs.sort_by(|a, b| b.last_opened_at.cmp(&a.last_opened_at))
+                docs.sort_by_key(|a| std::cmp::Reverse(a.last_opened_at));
             }
             SortOption::NameAsc => {
-                docs.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+                docs.sort_by_key(|a| a.title.to_lowercase());
             }
             SortOption::NameDesc => {
-                docs.sort_by(|a, b| b.title.to_lowercase().cmp(&a.title.to_lowercase()))
+                docs.sort_by_key(|a| std::cmp::Reverse(a.title.to_lowercase()));
             }
-            SortOption::NewestFirst => docs.sort_by(|a, b| b.imported_at.cmp(&a.imported_at)),
-            SortOption::OldestFirst => docs.sort_by(|a, b| a.imported_at.cmp(&b.imported_at)),
+            SortOption::NewestFirst => docs.sort_by_key(|a| std::cmp::Reverse(a.imported_at)),
+            SortOption::OldestFirst => docs.sort_by_key(|a| a.imported_at),
         }
     }
 

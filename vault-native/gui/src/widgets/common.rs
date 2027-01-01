@@ -330,7 +330,15 @@ pub fn secure_field<'a, Message: Clone + 'a>(
     on_toggle: Message,
     on_submit: Option<Message>,
 ) -> Element<'a, Message> {
-    secure_field_id(placeholder, value, show, on_input, on_toggle, on_submit, None)
+    secure_field_id(
+        placeholder,
+        value,
+        show,
+        on_input,
+        on_toggle,
+        on_submit,
+        None,
+    )
 }
 
 /// A password input field with a show/hide toggle button and optional input ID.

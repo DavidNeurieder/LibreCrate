@@ -1489,7 +1489,9 @@ impl IdleLockPolicy {
             pause_while_reading,
         };
         Self {
-            inner: std::sync::Mutex::new(crate::security::idle_lock::IdleLockState::new(config, now_ms)),
+            inner: std::sync::Mutex::new(crate::security::idle_lock::IdleLockState::new(
+                config, now_ms,
+            )),
         }
     }
 

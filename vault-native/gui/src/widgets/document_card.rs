@@ -178,7 +178,12 @@ pub fn view<'a>(
                 .size(13)
                 .width(Length::Fill)
                 .height(Length::Fixed(36.0)),
-            column![meta].padding(Padding { top: 6.0, right: 0.0, bottom: 0.0, left: 0.0 }),
+            column![meta].padding(Padding {
+                top: 6.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0
+            }),
             row![
                 selection_marker,
                 text("").width(Length::Fill),

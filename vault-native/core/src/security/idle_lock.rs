@@ -177,7 +177,9 @@ impl IdleLockState {
     }
 
     fn warning_threshold_ms(&self) -> Option<u64> {
-        self.config.timeout_ms().map(|t| t.saturating_sub(60_000.min(t)))
+        self.config
+            .timeout_ms()
+            .map(|t| t.saturating_sub(60_000.min(t)))
     }
 
     pub fn handle_event(&mut self, event: IdleLockEvent, now_ms: u64) -> IdleLockAction {
@@ -205,19 +207,13 @@ impl IdleLockState {
                 self.reading_active = false;
                 self.reading_started_ms = None;
             }
-            IdleLockEvent::Activity(kind) => {
-                // Real user activity resets timer. ReadingInteraction also resets when reading.
-                let counts = match kind {
-                    ActivityKind::ReadingInteraction => self.reading_active || true,
-                    _ => true,
-                };
-                if counts {
-                    self.last_activity_ms = now_ms;
-                    if self.warning_visible {
-                        self.warning_visible = false;
-                        // Deadline also changed; hide warning first.
-                        return IdleLockAction::HideWarning;
-                    }
+            IdleLockEvent::Activity(_kind) => {
+                // Real user activity resets timer.
+                self.last_activity_ms = now_ms;
+                if self.warning_visible {
+                    self.warning_visible = false;
+                    // Deadline also changed; hide warning first.
+                    return IdleLockAction::HideWarning;
                 }
             }
             IdleLockEvent::Lifecycle(lifecycle) => match lifecycle {
@@ -309,7 +305,7 @@ impl IdleLockState {
         if should_warn {
             self.warning_visible = true;
             return IdleLockAction::ShowWarning {
-                seconds_remaining: ((remaining + 999) / 1000).max(1),
+                seconds_remaining: remaining.div_ceil(1000).max(1),
             };
         }
         if self.warning_visible {
@@ -336,23 +332,48 @@ mod tests {
     fn locks_after_timeout() {
         let mut s = IdleLockState::new(cfg(15), 0);
         assert_eq!(s.evaluate(13 * 60 * 1000), IdleLockAction::None);
-        assert_eq!(s.evaluate(14 * 60 * 1000), IdleLockAction::ShowWarning { seconds_remaining: 60 });
+        assert_eq!(
+            s.evaluate(14 * 60 * 1000),
+            IdleLockAction::ShowWarning {
+                seconds_remaining: 60
+            }
+        );
         assert_eq!(
             s.evaluate(15 * 60 * 1000),
-            IdleLockAction::LockNow { reason: LockReason::Timeout }
+            IdleLockAction::LockNow {
+                reason: LockReason::Timeout
+            }
         );
     }
 
     #[test]
     fn activity_resets_timer() {
         let mut s = IdleLockState::new(cfg(15), 0);
-        assert_eq!(s.evaluate(14 * 60 * 1000), IdleLockAction::ShowWarning { seconds_remaining: 60 });
-        assert_eq!(s.handle_event(IdleLockEvent::Activity(ActivityKind::PointerClick), 14 * 60 * 1000), IdleLockAction::HideWarning);
+        assert_eq!(
+            s.evaluate(14 * 60 * 1000),
+            IdleLockAction::ShowWarning {
+                seconds_remaining: 60
+            }
+        );
+        assert_eq!(
+            s.handle_event(
+                IdleLockEvent::Activity(ActivityKind::PointerClick),
+                14 * 60 * 1000
+            ),
+            IdleLockAction::HideWarning
+        );
         // after reset at 14m, evaluating at 28m means 14m elapsed since activity -> warning
-        assert_eq!(s.evaluate(28 * 60 * 1000), IdleLockAction::ShowWarning { seconds_remaining: 60 });
+        assert_eq!(
+            s.evaluate(28 * 60 * 1000),
+            IdleLockAction::ShowWarning {
+                seconds_remaining: 60
+            }
+        );
         assert_eq!(
             s.evaluate(29 * 60 * 1000),
-            IdleLockAction::LockNow { reason: LockReason::Timeout }
+            IdleLockAction::LockNow {
+                reason: LockReason::Timeout
+            }
         );
     }
 
@@ -362,13 +383,21 @@ mod tests {
         s.handle_event(IdleLockEvent::Reading(ReadingEvent::Started), 0);
         assert_eq!(
             s.handle_event(IdleLockEvent::ManualLock, 10_000),
-            IdleLockAction::LockNow { reason: LockReason::Manual }
+            IdleLockAction::LockNow {
+                reason: LockReason::Manual
+            }
         );
     }
 
     #[test]
     fn disabled_timeout_never_auto_locks() {
-        let mut s = IdleLockState::new(IdleLockConfig { timeout_seconds: None, ..cfg(15) }, 0);
+        let mut s = IdleLockState::new(
+            IdleLockConfig {
+                timeout_seconds: None,
+                ..cfg(15)
+            },
+            0,
+        );
         assert_eq!(s.evaluate(24 * 60 * 60 * 1000), IdleLockAction::None);
     }
 
@@ -376,15 +405,34 @@ mod tests {
     fn warning_then_lock() {
         let mut s = IdleLockState::new(cfg(15), 0);
         let action = s.evaluate(14 * 60 * 1000);
-        assert_eq!(action, IdleLockAction::ShowWarning { seconds_remaining: 60 });
-        assert_eq!(s.evaluate(15 * 60 * 1000), IdleLockAction::LockNow { reason: LockReason::Timeout });
+        assert_eq!(
+            action,
+            IdleLockAction::ShowWarning {
+                seconds_remaining: 60
+            }
+        );
+        assert_eq!(
+            s.evaluate(15 * 60 * 1000),
+            IdleLockAction::LockNow {
+                reason: LockReason::Timeout
+            }
+        );
     }
 
     #[test]
     fn activity_hides_warning() {
         let mut s = IdleLockState::new(cfg(15), 0);
-        assert!(matches!(s.evaluate(14 * 60 * 1000), IdleLockAction::ShowWarning { .. }));
-        assert_eq!(s.handle_event(IdleLockEvent::Activity(ActivityKind::Keyboard), 14 * 60 * 1000), IdleLockAction::HideWarning);
+        assert!(matches!(
+            s.evaluate(14 * 60 * 1000),
+            IdleLockAction::ShowWarning { .. }
+        ));
+        assert_eq!(
+            s.handle_event(
+                IdleLockEvent::Activity(ActivityKind::Keyboard),
+                14 * 60 * 1000
+            ),
+            IdleLockAction::HideWarning
+        );
     }
 
     #[test]
@@ -400,17 +448,33 @@ mod tests {
         // active reading in foreground/focused pauses timeout
         assert_eq!(s.evaluate(20 * 60 * 1000), IdleLockAction::None);
         // unfocused resumes timeout; evaluate returns lock because elapsed already past deadline
-        let action = s.handle_event(IdleLockEvent::Lifecycle(LifecycleEvent::WindowUnfocused), 20 * 60 * 1000);
-        assert_eq!(action, IdleLockAction::LockNow { reason: LockReason::Timeout });
+        let action = s.handle_event(
+            IdleLockEvent::Lifecycle(LifecycleEvent::WindowUnfocused),
+            20 * 60 * 1000,
+        );
+        assert_eq!(
+            action,
+            IdleLockAction::LockNow {
+                reason: LockReason::Timeout
+            }
+        );
     }
 
     #[test]
     fn suspend_resume_locks_when_enabled() {
         let mut s = IdleLockState::new(cfg(15), 0);
-        s.handle_event(IdleLockEvent::Lifecycle(LifecycleEvent::SystemSuspended), 1000);
+        s.handle_event(
+            IdleLockEvent::Lifecycle(LifecycleEvent::SystemSuspended),
+            1000,
+        );
         assert_eq!(
-            s.handle_event(IdleLockEvent::Lifecycle(LifecycleEvent::SystemResumed), 100_000),
-            IdleLockAction::LockNow { reason: LockReason::SuspendResume }
+            s.handle_event(
+                IdleLockEvent::Lifecycle(LifecycleEvent::SystemResumed),
+                100_000
+            ),
+            IdleLockAction::LockNow {
+                reason: LockReason::SuspendResume
+            }
         );
     }
 
@@ -421,13 +485,20 @@ mod tests {
         assert_eq!(s.evaluate(2 * 60 * 60 * 1000), IdleLockAction::None);
         assert_eq!(
             s.evaluate(MAX_READING_PAUSE_MS),
-            IdleLockAction::LockNow { reason: LockReason::Timeout }
+            IdleLockAction::LockNow {
+                reason: LockReason::Timeout
+            }
         );
     }
 
     #[test]
     fn config_change_applies_immediately() {
         let mut s = IdleLockState::new(cfg(15), 0);
-        assert_eq!(s.handle_event(IdleLockEvent::ConfigChanged(cfg(5)), 6 * 60 * 1000), IdleLockAction::LockNow { reason: LockReason::Timeout });
+        assert_eq!(
+            s.handle_event(IdleLockEvent::ConfigChanged(cfg(5)), 6 * 60 * 1000),
+            IdleLockAction::LockNow {
+                reason: LockReason::Timeout
+            }
+        );
     }
 }

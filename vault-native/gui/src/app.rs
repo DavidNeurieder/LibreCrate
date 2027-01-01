@@ -106,18 +106,33 @@ fn check_resume_gap(app: &mut App, now: u64) -> Task<Message> {
         && app.idle_lock.config().lock_on_suspend
     {
         use vault_native::security::idle_lock::{IdleLockEvent, LifecycleEvent};
-        let _ = app.idle_lock.handle_event(IdleLockEvent::Lifecycle(LifecycleEvent::SystemSuspended), previous);
-        let action = app.idle_lock.handle_event(IdleLockEvent::Lifecycle(LifecycleEvent::SystemResumed), now);
+        let _ = app.idle_lock.handle_event(
+            IdleLockEvent::Lifecycle(LifecycleEvent::SystemSuspended),
+            previous,
+        );
+        let action = app
+            .idle_lock
+            .handle_event(IdleLockEvent::Lifecycle(LifecycleEvent::SystemResumed), now);
         return apply_idle_action(app, action);
     }
     Task::none()
 }
 
 fn is_unlocked_screen(app: &App) -> bool {
-    matches!(app.screen, Screen::Library(_) | Screen::Settings(_) | Screen::Export(_) | Screen::ExportDocs(_) | Screen::Viewer(_))
+    matches!(
+        app.screen,
+        Screen::Library(_)
+            | Screen::Settings(_)
+            | Screen::Export(_)
+            | Screen::ExportDocs(_)
+            | Screen::Viewer(_)
+    )
 }
 
-fn lock_vault(app: &mut App, reason: vault_native::security::idle_lock::LockReason) -> Task<Message> {
+fn lock_vault(
+    app: &mut App,
+    reason: vault_native::security::idle_lock::LockReason,
+) -> Task<Message> {
     use vault_native::security::idle_lock::LockReason;
     let message = match reason {
         LockReason::Manual => "Vault locked.",
@@ -153,7 +168,10 @@ fn lock_vault(app: &mut App, reason: vault_native::security::idle_lock::LockReas
     let mut tasks: Vec<Task<Message>> = Vec::new();
     if app.fullscreen {
         app.fullscreen = false;
-        let mode = app.previous_window_mode.take().unwrap_or(iced::window::Mode::Windowed);
+        let mode = app
+            .previous_window_mode
+            .take()
+            .unwrap_or(iced::window::Mode::Windowed);
         tasks.push(iced::window::latest().and_then(move |id| iced::window::set_mode(id, mode)));
     }
 
@@ -164,7 +182,10 @@ fn lock_vault(app: &mut App, reason: vault_native::security::idle_lock::LockReas
     Task::batch(tasks)
 }
 
-fn apply_idle_action(app: &mut App, action: vault_native::security::idle_lock::IdleLockAction) -> Task<Message> {
+fn apply_idle_action(
+    app: &mut App,
+    action: vault_native::security::idle_lock::IdleLockAction,
+) -> Task<Message> {
     match action {
         vault_native::security::idle_lock::IdleLockAction::None => Task::none(),
         vault_native::security::idle_lock::IdleLockAction::ShowWarning { seconds_remaining } => {
@@ -175,14 +196,22 @@ fn apply_idle_action(app: &mut App, action: vault_native::security::idle_lock::I
             app.idle_warning = None;
             Task::none()
         }
-        vault_native::security::idle_lock::IdleLockAction::LockNow { reason } => lock_vault(app, reason),
+        vault_native::security::idle_lock::IdleLockAction::LockNow { reason } => {
+            lock_vault(app, reason)
+        }
     }
 }
 
-fn note_idle_event(app: &mut App, event: vault_native::security::idle_lock::IdleLockEvent) -> Task<Message> {
+fn note_idle_event(
+    app: &mut App,
+    event: vault_native::security::idle_lock::IdleLockEvent,
+) -> Task<Message> {
     if !is_unlocked_screen(app) {
         // Keep state coherent when locked.
-        if matches!(event, vault_native::security::idle_lock::IdleLockEvent::ManualLock) {
+        if matches!(
+            event,
+            vault_native::security::idle_lock::IdleLockEvent::ManualLock
+        ) {
             // already locked-ish; just show unlock
             let unlock = screens::unlock::State::new();
             app.screen = Screen::Unlock(unlock);
@@ -362,15 +391,30 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             }
             // Opening viewer counts as activity / reading session.
             if is_unlocked_screen(app) {
-                let _ = app.idle_lock.handle_event(vault_native::security::idle_lock::IdleLockEvent::Activity(vault_native::security::idle_lock::ActivityKind::Navigation), now_ms());
+                let _ = app.idle_lock.handle_event(
+                    vault_native::security::idle_lock::IdleLockEvent::Activity(
+                        vault_native::security::idle_lock::ActivityKind::Navigation,
+                    ),
+                    now_ms(),
+                );
                 if matches!(app.screen, Screen::Viewer(_)) {
-                    let _ = app.idle_lock.handle_event(vault_native::security::idle_lock::IdleLockEvent::Reading(vault_native::security::idle_lock::ReadingEvent::Started), now_ms());
+                    let _ = app.idle_lock.handle_event(
+                        vault_native::security::idle_lock::IdleLockEvent::Reading(
+                            vault_native::security::idle_lock::ReadingEvent::Started,
+                        ),
+                        now_ms(),
+                    );
                 } else {
-                    let _ = app.idle_lock.handle_event(vault_native::security::idle_lock::IdleLockEvent::Reading(vault_native::security::idle_lock::ReadingEvent::Stopped), now_ms());
+                    let _ = app.idle_lock.handle_event(
+                        vault_native::security::idle_lock::IdleLockEvent::Reading(
+                            vault_native::security::idle_lock::ReadingEvent::Stopped,
+                        ),
+                        now_ms(),
+                    );
                 }
             }
             task
-        },
+        }
         Message::WindowCloseRequested(id) => {
             if let Screen::Viewer(state) = &mut app.screen {
                 state.persist_now();
@@ -415,7 +459,9 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::IdleTick => {
-            if !is_unlocked_screen(app) { return Task::none(); }
+            if !is_unlocked_screen(app) {
+                return Task::none();
+            }
             let now = now_ms();
             let resume_task = check_resume_gap(app, now);
             if app.idle_lock.is_locked() {
@@ -430,28 +476,46 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
             } else {
                 vault_native::security::idle_lock::ActivityKind::PointerClick
             };
-            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::Activity(kind))
+            note_idle_event(
+                app,
+                vault_native::security::idle_lock::IdleLockEvent::Activity(kind),
+            )
         }
-        Message::WindowFocused => {
-            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::Lifecycle(vault_native::security::idle_lock::LifecycleEvent::WindowFocused))
-        }
-        Message::WindowUnfocused => {
-            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::Lifecycle(vault_native::security::idle_lock::LifecycleEvent::WindowUnfocused))
-        }
+        Message::WindowFocused => note_idle_event(
+            app,
+            vault_native::security::idle_lock::IdleLockEvent::Lifecycle(
+                vault_native::security::idle_lock::LifecycleEvent::WindowFocused,
+            ),
+        ),
+        Message::WindowUnfocused => note_idle_event(
+            app,
+            vault_native::security::idle_lock::IdleLockEvent::Lifecycle(
+                vault_native::security::idle_lock::LifecycleEvent::WindowUnfocused,
+            ),
+        ),
         Message::SecuritySettingsChanged(settings) => {
             app.config.security = settings.normalized();
             if let Err(error) = app.config.save() {
                 tracing::warn!("Could not persist security settings: {error}");
             }
-            let action = app.idle_lock.handle_event(vault_native::security::idle_lock::IdleLockEvent::ConfigChanged(app.config.security.to_idle_lock_config()), now_ms());
+            let action = app.idle_lock.handle_event(
+                vault_native::security::idle_lock::IdleLockEvent::ConfigChanged(
+                    app.config.security.to_idle_lock_config(),
+                ),
+                now_ms(),
+            );
             apply_idle_action(app, action)
         }
-        Message::LockNow => {
-            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::ManualLock)
-        }
-        Message::IdleWarningDismiss => {
-            note_idle_event(app, vault_native::security::idle_lock::IdleLockEvent::Activity(vault_native::security::idle_lock::ActivityKind::PointerClick))
-        }
+        Message::LockNow => note_idle_event(
+            app,
+            vault_native::security::idle_lock::IdleLockEvent::ManualLock,
+        ),
+        Message::IdleWarningDismiss => note_idle_event(
+            app,
+            vault_native::security::idle_lock::IdleLockEvent::Activity(
+                vault_native::security::idle_lock::ActivityKind::PointerClick,
+            ),
+        ),
         Message::ReaderZoomChanged(zoom) => {
             app.config.viewer_zoom = zoom;
             if let Err(error) = app.config.save() {
@@ -540,7 +604,8 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
             }
         }
         Navigation::Settings(vault) => {
-            let state = screens::settings::State::new(vault, app.theme, app.config.security.clone());
+            let state =
+                screens::settings::State::new(vault, app.theme, app.config.security.clone());
             app.screen = Screen::Settings(state);
             Task::none()
         }
@@ -634,7 +699,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .padding(10)
     .width(Length::Fill)
     .style(|theme: &iced::Theme| container::Style {
-        background: Some(iced::Background::Color(crate::theme::tokens(theme).surface_raised)),
+        background: Some(iced::Background::Color(
+            crate::theme::tokens(theme).surface_raised,
+        )),
         ..Default::default()
     });
     column![banner, base].into()
@@ -714,7 +781,9 @@ fn activity_event_handler(
     _window: iced::window::Id,
 ) -> Option<Message> {
     match event {
-        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { .. }) => Some(Message::UserActivity),
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { .. }) => {
+            Some(Message::UserActivity)
+        }
         iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => Some(Message::UserActivity),
         iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. }) => Some(Message::UserActivity),
         iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
@@ -911,7 +980,10 @@ mod tests {
             fullscreen: false,
             previous_window_mode: None,
             pending_open: None,
-            idle_lock: vault_native::security::idle_lock::IdleLockState::new(Config::default().security.to_idle_lock_config(), now_ms()),
+            idle_lock: vault_native::security::idle_lock::IdleLockState::new(
+                Config::default().security.to_idle_lock_config(),
+                now_ms(),
+            ),
             idle_warning: None,
         };
         let task = update(&mut app, Message::Navigate(Navigation::FirstRun));
@@ -1115,7 +1187,10 @@ mod tests {
             fullscreen: false,
             previous_window_mode: None,
             pending_open: None,
-            idle_lock: vault_native::security::idle_lock::IdleLockState::new(Config::default().security.to_idle_lock_config(), now_ms()),
+            idle_lock: vault_native::security::idle_lock::IdleLockState::new(
+                Config::default().security.to_idle_lock_config(),
+                now_ms(),
+            ),
             idle_warning: None,
         };
         let task = update(&mut app, Message::WindowCloseRequested(wid()));
@@ -1185,7 +1260,10 @@ mod tests {
             fullscreen: false,
             previous_window_mode: None,
             pending_open: None,
-            idle_lock: vault_native::security::idle_lock::IdleLockState::new(Config::default().security.to_idle_lock_config(), now_ms()),
+            idle_lock: vault_native::security::idle_lock::IdleLockState::new(
+                Config::default().security.to_idle_lock_config(),
+                now_ms(),
+            ),
             idle_warning: None,
         }
     }

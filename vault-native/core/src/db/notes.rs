@@ -272,10 +272,9 @@ pub fn toggle_task_in_text(text: &str, line_no: i32) -> Option<String> {
         format!("- [x] {}", rest)
     } else if let Some(rest) = trimmed.strip_prefix("- [x] ") {
         format!("- [ ] {}", rest)
-    } else if let Some(rest) = trimmed.strip_prefix("- [X] ") {
-        format!("- [ ] {}", rest)
     } else {
-        return None;
+        let rest = trimmed.strip_prefix("- [X] ")?;
+        format!("- [ ] {}", rest)
     };
     lines[idx] = format!("{}{}", prefix, new_trimmed);
     let mut out = lines.join("\n");

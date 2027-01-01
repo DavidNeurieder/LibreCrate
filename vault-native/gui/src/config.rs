@@ -15,9 +15,15 @@ pub struct SecuritySettings {
     pub lock_on_suspend: bool,
 }
 
-fn default_true() -> bool { true }
-fn default_false() -> bool { false }
-fn default_timeout_minutes() -> Option<u32> { Some(15) }
+fn default_true() -> bool {
+    true
+}
+fn default_false() -> bool {
+    false
+}
+fn default_timeout_minutes() -> Option<u32> {
+    Some(15)
+}
 
 impl Default for SecuritySettings {
     fn default() -> Self {
@@ -50,7 +56,9 @@ impl SecuritySettings {
 
     pub fn timeout_seconds(&self) -> Option<u64> {
         let n = self.normalized();
-        if !n.auto_lock_enabled { return None; }
+        if !n.auto_lock_enabled {
+            return None;
+        }
         n.timeout_minutes.map(|m| m as u64 * 60)
     }
 

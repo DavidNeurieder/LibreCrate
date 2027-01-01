@@ -149,7 +149,11 @@ impl State {
                         .on_toggle(Message::AutoLockToggled),
                     row![
                         text("Inactivity timeout (minutes)").size(13),
-                        pick_list(timeout_options, Some(selected_timeout), Message::TimeoutChanged),
+                        pick_list(
+                            timeout_options,
+                            Some(selected_timeout),
+                            Message::TimeoutChanged
+                        ),
                     ]
                     .spacing(10)
                     .align_y(iced::Alignment::Center),
