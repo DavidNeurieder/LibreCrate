@@ -6,6 +6,7 @@ use iced::{
     Element, Length, Task,
 };
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::Navigation;
@@ -256,6 +257,26 @@ pub struct DeletionBatch {
     pub thumbnails: Vec<(String, image::Handle)>,
 }
 
+/// Result of a file import operation (picker or drag-and-drop).
+#[derive(Debug, Clone, Default)]
+pub struct ImportReport {
+    pub imported: usize,
+    pub failed: Vec<(String, String)>,
+}
+
+impl ImportReport {
+    pub fn is_empty(&self) -> bool {
+        self.imported == 0 && self.failed.is_empty()
+    }
+}
+
+/// User-visible status for an in-progress or completed import.
+#[derive(Debug, Clone)]
+pub enum ImportStatus {
+    Importing,
+    Finished(ImportReport),
+}
+
 /// Actions available from a document's right-click menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextAction {
@@ -316,11 +337,12 @@ pub enum Message {
     #[allow(dead_code)]
     NavigateToExportDocs,
     Import,
-    Imported(Result<usize, String>),
+    Imported(Result<ImportReport, String>),
     DocumentsLoaded(Result<Vec<DocumentRow>, String>),
     SearchResultsLoaded(Vec<DocumentSearchHit>),
     OpenSearchMatch(String, usize),
-    DropResult(Result<usize, String>),
+    DropResult(Result<ImportReport, String>),
+    DismissImportStatus,
     ThumbnailLoaded(String, image::Handle),
     Noop,
 }
@@ -355,6 +377,10 @@ pub struct State {
     pub details_panel_open: bool,
     /// Latest window width, used to adapt list columns and details panel width.
     pub window_width: f32,
+    /// Current import status shown as a non-blocking notice.
+    pub import_status: Option<ImportStatus>,
+    /// Whether files are currently being dragged over the window.
+    pub drag_hovering: bool,
 }
 
 impl State {
@@ -373,6 +399,8 @@ impl State {
             view_mode: ViewMode::Grid,
             details_panel_open: false,
             window_width: 1200.0,
+            import_status: None,
+            drag_hovering: false,
             selection_mode: false,
             selected: HashSet::new(),
             context_menu_id: None,
@@ -1043,36 +1071,27 @@ impl State {
             }
             Message::Noop => Task::none(),
             Message::Import => {
+                self.import_status = Some(ImportStatus::Importing);
+                self.error = None;
                 let vault = self.vault.clone();
                 Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || -> Result<usize, String> {
+                        tokio::task::spawn_blocking(move || -> Result<ImportReport, String> {
                             let files = rfd::FileDialog::new()
                                 .set_title("Import Documents")
-                                .add_filter("Documents", &["pdf", "epub", "cbz", "cbr", "djvu"])
+                                .add_filter(
+                                    "Documents",
+                                    &[
+                                        "pdf", "epub", "cbz", "cbr", "djvu", "mobi", "azw3", "fb2",
+                                        "txt", "md",
+                                    ],
+                                )
                                 .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
                                 .add_filter("All Files", &["*"])
                                 .pick_files();
                             match files {
-                                Some(paths) if !paths.is_empty() => {
-                                    let mut count = 0usize;
-                                    let mut first_error = None;
-                                    for path in &paths {
-                                        match vault.import_file(path) {
-                                            Ok(_) => count += 1,
-                                            Err(e) if first_error.is_none() => {
-                                                first_error = Some(e.to_string());
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-                                    if count > 0 {
-                                        Ok(count)
-                                    } else {
-                                        Err(first_error.unwrap_or_else(|| "Import failed".into()))
-                                    }
-                                }
-                                _ => Ok(0),
+                                Some(paths) if !paths.is_empty() => Ok(import_paths(&vault, paths)),
+                                _ => Ok(ImportReport::default()),
                             }
                         })
                         .await
@@ -1081,26 +1100,46 @@ impl State {
                     |result| crate::app::Message::Library(Message::Imported(result)),
                 )
             }
-            Message::Imported(Ok(count)) => {
-                if count > 0 {
+            Message::Imported(Ok(report)) => {
+                if report.is_empty() {
+                    self.import_status = None;
+                    return Task::none();
+                }
+                self.import_status = Some(ImportStatus::Finished(report.clone()));
+                if report.imported > 0 {
                     self.loading = true;
                     self.error = None;
-                    self.reload()
-                } else {
-                    Task::none()
+                    return self.reload();
                 }
-            }
-            Message::Imported(Err(e)) => {
-                self.error = Some(e);
                 Task::none()
             }
-            Message::DropResult(Ok(_count)) => {
-                self.loading = true;
-                self.error = None;
-                self.reload()
+            Message::Imported(Err(e)) => {
+                self.import_status = None;
+                self.error = Some(friendly_import_error(&e));
+                Task::none()
+            }
+            Message::DropResult(Ok(report)) => {
+                self.drag_hovering = false;
+                if report.is_empty() {
+                    self.import_status = None;
+                    return Task::none();
+                }
+                self.import_status = Some(ImportStatus::Finished(report.clone()));
+                if report.imported > 0 {
+                    self.loading = true;
+                    self.error = None;
+                    return self.reload();
+                }
+                Task::none()
             }
             Message::DropResult(Err(e)) => {
-                self.error = Some(e);
+                self.drag_hovering = false;
+                self.import_status = None;
+                self.error = Some(friendly_import_error(&e));
+                Task::none()
+            }
+            Message::DismissImportStatus => {
+                self.import_status = None;
                 Task::none()
             }
         }
@@ -1346,7 +1385,7 @@ impl State {
                 } else if self.filter != LibraryFilter::All {
                     "Nothing in this view yet."
                 } else {
-                    "Press Ctrl+I or use Import to add files."
+                    "Import documents or drag and drop files here. Supported: PDF, EPUB, CBZ/CBR, images, text."
                 };
                 common::empty_state_with_action(
                     "No documents",
@@ -1355,7 +1394,7 @@ impl State {
                     if has_active_filters {
                         Some(("Clear filters", Message::ClearFilters))
                     } else {
-                        None
+                        Some(("+ Import", Message::Import))
                     },
                 )
             } else {
@@ -1416,6 +1455,61 @@ impl State {
             .collect();
 
         let mut content_area = column![toolbar, filter_bar];
+        if let Some(status) = &self.import_status {
+            let (level, message) = match status {
+                ImportStatus::Importing => (
+                    common::NoticeLevel::Info,
+                    "Importing documents…".to_string(),
+                ),
+                ImportStatus::Finished(report) => {
+                    let mut parts = Vec::new();
+                    if report.imported > 0 {
+                        parts.push(match report.imported {
+                            1 => "1 document imported.".to_string(),
+                            n => format!("{n} documents imported."),
+                        });
+                    }
+                    if !report.failed.is_empty() {
+                        parts.push(match report.failed.len() {
+                            1 => "1 file could not be imported.".to_string(),
+                            n => format!("{n} files could not be imported."),
+                        });
+                    }
+                    let level = if report.failed.is_empty() {
+                        common::NoticeLevel::Success
+                    } else if report.imported > 0 {
+                        common::NoticeLevel::Warning
+                    } else {
+                        common::NoticeLevel::Error
+                    };
+                    (level, parts.join(" "))
+                }
+            };
+            let mut notice_col = column![common::notice(
+                level,
+                message,
+                Some(Message::DismissImportStatus)
+            )];
+            if let ImportStatus::Finished(report) = status {
+                for (name, reason) in report.failed.iter().take(3) {
+                    notice_col = notice_col.push(
+                        container(common::muted(format!("{name}: {reason}")).size(12))
+                            .padding(iced::Padding::new(0.0).left(16.0).right(16.0).bottom(4.0)),
+                    );
+                }
+                if report.failed.len() > 3 {
+                    notice_col = notice_col.push(
+                        container(
+                            common::muted(format!("+{} more", report.failed.len() - 3)).size(12),
+                        )
+                        .padding(iced::Padding::new(0.0).left(16.0).right(16.0).bottom(4.0)),
+                    );
+                }
+            }
+            content_area = content_area.push(
+                container(notice_col).padding(iced::Padding::new(8.0).left(16.0).right(16.0)),
+            );
+        }
         if let Some(batch) = &self.last_deletion {
             content_area = content_area.push(common::elevated_bar(
                 row![
@@ -1483,6 +1577,50 @@ impl State {
             .height(Length::Fill);
 
         let mut layers: Vec<Element<'_, Message>> = vec![page.into()];
+
+        if self.drag_hovering {
+            layers.push(
+                container(
+                    container(
+                        column![
+                            text("Drop files to import")
+                                .size(crate::theme::typography::SECTION_TITLE),
+                            common::muted(
+                                "PDF, EPUB, CBZ/CBR, images, and text files are supported."
+                            )
+                            .size(crate::theme::typography::BODY),
+                        ]
+                        .spacing(crate::theme::spacing::SM)
+                        .align_x(iced::Alignment::Center),
+                    )
+                    .padding(crate::theme::spacing::XL)
+                    .style(|theme| {
+                        let t = tokens(theme);
+                        container::Style {
+                            background: Some(iced::Background::Color(t.surface)),
+                            border: iced::Border {
+                                color: t.accent,
+                                width: 2.0,
+                                radius: crate::theme::radius::MD.into(),
+                            },
+                            ..Default::default()
+                        }
+                    }),
+                )
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(|theme| container::Style {
+                    background: Some(iced::Background::Color(iced::Color {
+                        a: 0.35,
+                        ..tokens(theme).background
+                    })),
+                    ..Default::default()
+                })
+                .into(),
+            );
+        }
 
         if let Some(ref context_id) = self.context_menu_id {
             if let Some(doc) = self.documents.iter().find(|d| d.id == *context_id) {
@@ -1685,6 +1823,56 @@ fn reading_ratio(doc: &DocumentRow) -> f32 {
         return 0.0;
     }
     (doc.current_page as f32 / doc.page_count as f32).clamp(0.0, 1.0)
+}
+
+fn friendly_import_error(error: &str) -> String {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("unsupported") || lower.contains("not supported") {
+        "This file type is not supported.".to_string()
+    } else if lower.contains("permission") || lower.contains("denied") {
+        "LibreCrate could not read this file.".to_string()
+    } else if lower.contains("no such file") || lower.contains("not found") {
+        "The file could not be found.".to_string()
+    } else if lower.contains("encrypted") || lower.contains("password") {
+        "This file is protected and could not be imported.".to_string()
+    } else {
+        "The file could not be imported.".to_string()
+    }
+}
+
+pub fn import_paths(vault: &Vault, paths: Vec<PathBuf>) -> ImportReport {
+    let mut report = ImportReport::default();
+    for path in paths {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".to_string());
+        match vault.import_file(&path) {
+            Ok(_) => report.imported += 1,
+            Err(err) => report
+                .failed
+                .push((name, friendly_import_error(&err.to_string()))),
+        }
+    }
+    report
+}
+
+pub fn collect_import_paths(path: PathBuf) -> Result<Vec<PathBuf>, String> {
+    if path.is_dir() {
+        let mut out = Vec::new();
+        let entries = std::fs::read_dir(&path)
+            .map_err(|_| "The selected folder could not be read.".to_string())?;
+        for entry in entries {
+            let entry = entry.map_err(|_| "Some files could not be read.".to_string())?;
+            let child = entry.path();
+            if child.is_file() {
+                out.push(child);
+            }
+        }
+        Ok(out)
+    } else {
+        Ok(vec![path])
+    }
 }
 
 /// Ids of documents whose content hash appears more than once.

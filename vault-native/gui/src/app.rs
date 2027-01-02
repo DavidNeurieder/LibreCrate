@@ -51,6 +51,8 @@ pub enum Message {
     Viewer(screens::viewer::Message),
     Navigate(Navigation),
     FileDropped(PathBuf),
+    FilesHovered,
+    FilesHoveredLeft,
     #[cfg(target_os = "linux")]
     WindowReady(Option<u32>),
     ThemeChanged(ThemePreference),
@@ -638,33 +640,35 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::FileDropped(path) => {
             if let Screen::Library(ref mut state) = app.screen {
+                state.drag_hovering = false;
+                state.import_status = Some(screens::library::ImportStatus::Importing);
+                state.error = None;
                 let vault = state.vault.clone();
                 return Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || -> Result<usize, String> {
-                            if path.is_dir() {
-                                let mut count = 0;
-                                for entry in std::fs::read_dir(&path).map_err(|e| e.to_string())? {
-                                    let entry = entry.map_err(|e| e.to_string())?;
-                                    let child = entry.path();
-                                    if child.is_file() {
-                                        vault.import_file(&child).map_err(|e| e.to_string())?;
-                                        count += 1;
-                                    }
-                                }
-                                Ok(count)
-                            } else {
-                                vault
-                                    .import_file(&path)
-                                    .map(|_| 1)
-                                    .map_err(|e| e.to_string())
-                            }
-                        })
+                        tokio::task::spawn_blocking(
+                            move || -> Result<screens::library::ImportReport, String> {
+                                let paths = screens::library::collect_import_paths(path)?;
+                                Ok(screens::library::import_paths(&vault, paths))
+                            },
+                        )
                         .await
                         .map_err(|e| e.to_string())?
                     },
                     |result| Message::Library(screens::library::Message::DropResult(result)),
                 );
+            }
+            Task::none()
+        }
+        Message::FilesHovered => {
+            if let Screen::Library(ref mut state) = app.screen {
+                state.drag_hovering = true;
+            }
+            Task::none()
+        }
+        Message::FilesHoveredLeft => {
+            if let Screen::Library(ref mut state) = app.screen {
+                state.drag_hovering = false;
             }
             Task::none()
         }
@@ -1002,6 +1006,10 @@ fn drop_event_handler(
     match event {
         iced::Event::Window(iced::window::Event::FileDropped(path)) => {
             Some(Message::FileDropped(path))
+        }
+        iced::Event::Window(iced::window::Event::FileHovered(_)) => Some(Message::FilesHovered),
+        iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
+            Some(Message::FilesHoveredLeft)
         }
         _ => None,
     }

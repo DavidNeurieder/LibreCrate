@@ -329,8 +329,15 @@ fn test_imported_ok_triggers_reload() {
     let vault = make_test_vault();
     let (mut state, _task) = State::new(vault);
     state.loading = false;
-    let _ = state.update(Message::Imported(Ok(1)));
+    let _ = state.update(Message::Imported(Ok(ImportReport {
+        imported: 1,
+        failed: vec![],
+    })));
     assert!(state.loading);
+    assert!(matches!(
+        state.import_status,
+        Some(ImportStatus::Finished(_))
+    ));
 }
 
 #[test]
@@ -338,9 +345,10 @@ fn test_imported_ok_zero_does_nothing() {
     let vault = make_test_vault();
     let (mut state, _task) = State::new(vault);
     state.loading = false;
-    let _ = state.update(Message::Imported(Ok(0)));
+    let _ = state.update(Message::Imported(Ok(ImportReport::default())));
     assert!(!state.loading);
     assert!(state.error.is_none());
+    assert!(state.import_status.is_none());
 }
 
 #[test]
@@ -349,7 +357,7 @@ fn test_imported_error_sets_error() {
     let (mut state, _task) = State::new(vault);
     state.loading = false;
     let _ = state.update(Message::Imported(Err("import failed".into())));
-    assert_eq!(state.error, Some("import failed".into()));
+    assert_eq!(state.error, Some("The file could not be imported.".into()));
     assert!(!state.loading);
 }
 
@@ -358,7 +366,10 @@ fn test_drop_result_ok_triggers_reload() {
     let vault = make_test_vault();
     let (mut state, _task) = State::new(vault);
     state.loading = false;
-    let _ = state.update(Message::DropResult(Ok(3)));
+    let _ = state.update(Message::DropResult(Ok(ImportReport {
+        imported: 3,
+        failed: vec![],
+    })));
     assert!(state.loading);
 }
 
@@ -368,7 +379,7 @@ fn test_drop_result_error_sets_state() {
     let (mut state, _task) = State::new(vault);
     state.loading = false;
     let _ = state.update(Message::DropResult(Err("drop failed".into())));
-    assert_eq!(state.error, Some("drop failed".into()));
+    assert_eq!(state.error, Some("The file could not be imported.".into()));
     assert!(!state.loading);
 }
 
