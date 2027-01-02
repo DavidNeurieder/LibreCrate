@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::Navigation;
-use crate::theme::tokens;
+use crate::theme::{radius, tokens, typography};
 use crate::vault::Vault;
 use crate::widgets::common;
 use vault_native::db::queries::DocumentRow;
@@ -1554,16 +1554,19 @@ impl State {
         let top_page = (self.page_at_y(self.viewport_y) + 1).min(self.page_count);
         let has_results = !self.search_results.is_empty();
 
-        let zoom_pill = container(text(format!("{zoom_pct}%")).size(13))
+        let zoom_pill = container(text(format!("{zoom_pct}%")).size(typography::SECONDARY))
             .padding(iced::Padding::new(6.0).horizontal(12.0))
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.14, 0.14, 0.16))),
-                border: Border {
-                    color: Color::from_rgb(0.28, 0.28, 0.32),
-                    width: 1.0,
-                    radius: 5.0.into(),
-                },
-                ..Default::default()
+            .style(|theme| {
+                let t = tokens(theme);
+                container::Style {
+                    background: Some(Background::Color(t.surface_raised)),
+                    border: Border {
+                        color: t.border,
+                        width: 1.0,
+                        radius: radius::SM.into(),
+                    },
+                    ..Default::default()
+                }
             });
 
         let search_field: Element<'_, Message> = {
@@ -1581,16 +1584,18 @@ impl State {
                     bottom: 5.0,
                     left: 10.0,
                 })
-                .width(Length::Fixed(220.0));
+                .width(Length::Fixed(220.0))
+                .style(common::text_input_style);
             if self.search_query.is_empty() {
                 input.into()
             } else {
-                let clear = container(
-                    button(text("×").size(14))
-                        .padding(iced::Padding::new(2.0).horizontal(8.0))
-                        .style(common::subtle_button_style)
-                        .on_press(Message::SearchClear),
-                )
+                let clear = container(common::icon_button(
+                    "Clear search",
+                    "×",
+                    14.0,
+                    None,
+                    Message::SearchClear,
+                ))
                 .width(Length::Fixed(220.0))
                 .height(Length::Fill)
                 .align_x(iced::alignment::Horizontal::Right)
@@ -1600,63 +1605,82 @@ impl State {
             }
         };
 
-        let toolbar = Row::new()
-            .push(common::subtle_button("-").on_press(Message::ZoomOut))
-            .push(zoom_pill)
-            .push(common::subtle_button("+").on_press(Message::ZoomIn))
-            .push(common::subtle_button("Reset").on_press(Message::ResetZoom))
-            .push(common::subtle_button("Fit width").on_press(Message::FitWidth))
-            .push(common::subtle_button("Fit page").on_press(Message::FitPage))
-            .push(
+        // Grouped toolbar: each row is a labelled cluster of related controls.
+        let toolbar = column![
+            row![
+                common::section_label("Zoom"),
+                common::icon_button("Zoom out", "-", 14.0, None, Message::ZoomOut),
+                zoom_pill,
+                common::icon_button("Zoom in", "+", 14.0, None, Message::ZoomIn),
+                common::subtle_button("Reset").on_press(Message::ResetZoom),
+                common::subtle_button("Fit width").on_press(Message::FitWidth),
+                common::subtle_button("Fit page").on_press(Message::FitPage),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            row![
+                common::section_label("Navigate"),
                 text(format!("Page {top_page}/{count}", count = self.page_count))
-                    .size(12)
-                    .color(Color::from_rgb(0.6, 0.6, 0.65)),
-            )
-            .push(
+                    .size(typography::SECONDARY)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(tokens(theme).text_muted),
+                    }),
                 text_input("Page", &self.page_input)
                     .on_input(Message::PageInputChanged)
                     .on_submit(Message::PageInputSubmit)
-                    .width(Length::Fixed(60.0)),
-            )
-            .push(common::subtle_button("Go").on_press(Message::PageInputSubmit))
-            .push(Space::new().width(Length::Fill))
-            .push(search_field)
-            .push(common::subtle_button("Search").on_press(Message::SearchSubmit))
-            .push(
+                    .width(Length::Fixed(60.0))
+                    .style(common::text_input_style),
+                common::subtle_button("Go").on_press(Message::PageInputSubmit),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            row![
+                common::section_label("Search"),
+                search_field,
+                common::subtle_button("Search").on_press(Message::SearchSubmit),
                 common::subtle_button("↑")
                     .on_press_maybe(has_results.then_some(Message::SearchPrev)),
-            )
-            .push(
                 common::subtle_button("↓")
                     .on_press_maybe(has_results.then_some(Message::SearchNext)),
-            )
-            .push(common::subtle_button("Contents").on_press(Message::ToggleOutline))
-            .push(common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails))
-            .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
-            .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
+                Space::new().width(Length::Fill),
+            ]
             .spacing(8)
-            .align_y(iced::Alignment::Center)
-            .width(Length::Fill);
+            .align_y(iced::Alignment::Center),
+            row![
+                common::section_label("Panels"),
+                common::subtle_button("Contents").on_press(Message::ToggleOutline),
+                common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails),
+                common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen),
+                common::subtle_button("Open externally").on_press(Message::OpenExternally),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(8);
 
         let toolbar_bar =
             common::elevated_bar(toolbar.padding(iced::Padding::new(8.0).left(16.0).right(16.0)));
 
-        let muted = Color::from_rgb(0.6, 0.6, 0.65);
-        let status: Element<'_, Message> = if self.searching {
-            text("Searching…").size(12).color(muted).into()
-        } else if let Some(s) = &self.search_status {
-            text(s).size(12).color(muted).into()
-        } else if !self.search_results.is_empty() {
-            text(format!(
-                "Result {}/{}",
-                self.search_index + 1,
-                self.search_results.len()
-            ))
-            .size(12)
-            .color(muted)
-            .into()
-        } else {
-            text("").size(12).into()
+        let status: Element<'_, Message> = {
+            let status_text = if self.searching {
+                text("Searching…").size(12)
+            } else if let Some(s) = &self.search_status {
+                text(s).size(12)
+            } else if !self.search_results.is_empty() {
+                text(format!(
+                    "Result {}/{}",
+                    self.search_index + 1,
+                    self.search_results.len()
+                ))
+                .size(12)
+            } else {
+                text("").size(12)
+            };
+            status_text
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(tokens(theme).text_muted),
+                })
+                .into()
         };
 
         let scroll = self.document_scroll();

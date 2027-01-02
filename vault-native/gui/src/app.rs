@@ -435,7 +435,17 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::Settings(msg) => {
             if let Screen::Settings(ref mut state) = app.screen {
+                let persist = matches!(
+                    &msg,
+                    screens::settings::Message::LibraryViewModeChanged(_)
+                        | screens::settings::Message::LibrarySortChanged(_)
+                );
                 let task = state.update(msg);
+                if persist {
+                    app.config.library_view_mode = state.library_view_mode;
+                    app.config.library_sort = state.library_sort;
+                    app.config.save_preferences_quietly();
+                }
                 return task;
             }
             Task::none()
@@ -818,7 +828,8 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
         }
         Navigation::Settings(vault) => {
             let state =
-                screens::settings::State::new(vault, app.theme, app.config.security.clone());
+                screens::settings::State::new(vault, app.theme, app.config.security.clone())
+                    .with_preferences(app.config.library_view_mode, app.config.library_sort);
             app.screen = Screen::Settings(state);
             Task::none()
         }

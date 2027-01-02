@@ -81,6 +81,19 @@ pub enum LibraryViewMode {
     List,
 }
 
+impl LibraryViewMode {
+    pub const ALL: &'static [LibraryViewMode] = &[LibraryViewMode::Grid, LibraryViewMode::List];
+}
+
+impl std::fmt::Display for LibraryViewMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            LibraryViewMode::Grid => "Grid",
+            LibraryViewMode::List => "List",
+        })
+    }
+}
+
 /// Preferred library sort order, persisted in `config.toml`.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -93,6 +106,32 @@ pub enum LibrarySort {
     Author,
     FileType,
     ReadingProgress,
+}
+
+impl LibrarySort {
+    pub const ALL: &'static [LibrarySort] = &[
+        LibrarySort::RecentlyOpened,
+        LibrarySort::RecentlyAdded,
+        LibrarySort::TitleAsc,
+        LibrarySort::TitleDesc,
+        LibrarySort::Author,
+        LibrarySort::FileType,
+        LibrarySort::ReadingProgress,
+    ];
+}
+
+impl std::fmt::Display for LibrarySort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            LibrarySort::RecentlyOpened => "Recently opened",
+            LibrarySort::RecentlyAdded => "Recently added",
+            LibrarySort::TitleAsc => "Title A-Z",
+            LibrarySort::TitleDesc => "Title Z-A",
+            LibrarySort::Author => "Author",
+            LibrarySort::FileType => "File type",
+            LibrarySort::ReadingProgress => "Reading progress",
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

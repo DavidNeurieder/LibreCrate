@@ -5,7 +5,7 @@ use iced::{
 use std::sync::Arc;
 
 use super::Navigation;
-use crate::config::SecuritySettings;
+use crate::config::{LibrarySort, LibraryViewMode, SecuritySettings};
 use crate::theme::ThemePreference;
 use crate::vault::Vault;
 use crate::widgets::common;
@@ -23,6 +23,8 @@ pub enum Message {
     PauseWhileReadingToggled(bool),
     LockOnSuspendToggled(bool),
     LockNow,
+    LibraryViewModeChanged(LibraryViewMode),
+    LibrarySortChanged(LibrarySort),
     Back,
 }
 
@@ -36,6 +38,8 @@ pub struct State {
     pub success: Option<String>,
     pub theme: ThemePreference,
     pub security: SecuritySettings,
+    pub library_view_mode: LibraryViewMode,
+    pub library_sort: LibrarySort,
 }
 
 impl State {
@@ -50,7 +54,16 @@ impl State {
             success: None,
             theme,
             security,
+            library_view_mode: LibraryViewMode::default(),
+            library_sort: LibrarySort::default(),
         }
+    }
+
+    /// Seed persisted library preferences (default view mode / sort).
+    pub fn with_preferences(mut self, view_mode: LibraryViewMode, sort: LibrarySort) -> Self {
+        self.library_view_mode = view_mode;
+        self.library_sort = sort;
+        self
     }
 
     pub fn update(&mut self, message: Message) -> Task<crate::app::Message> {
@@ -120,6 +133,14 @@ impl State {
                 Task::done(crate::app::Message::SecuritySettingsChanged(settings))
             }
             Message::LockNow => Task::done(crate::app::Message::LockNow),
+            Message::LibraryViewModeChanged(mode) => {
+                self.library_view_mode = mode;
+                Task::none()
+            }
+            Message::LibrarySortChanged(sort) => {
+                self.library_sort = sort;
+                Task::none()
+            }
             Message::Back => Task::done(crate::app::Message::Navigate(Navigation::Library(
                 self.vault.clone(),
             ))),
@@ -133,7 +154,7 @@ impl State {
             common::navbar("Settings", None, Some(Message::Back)),
             container(
                 column![
-                    text("Appearance").size(18),
+                    common::section_label("APPEARANCE"),
                     column![
                         text("Theme").size(12),
                         pick_list(
@@ -143,7 +164,26 @@ impl State {
                         ),
                     ]
                     .spacing(6),
-                    text("Security").size(18),
+                    common::section_label("LIBRARY"),
+                    column![
+                        text("Default view mode").size(12),
+                        pick_list(
+                            LibraryViewMode::ALL,
+                            Some(self.library_view_mode),
+                            Message::LibraryViewModeChanged,
+                        ),
+                    ]
+                    .spacing(6),
+                    column![
+                        text("Default sort").size(12),
+                        pick_list(
+                            LibrarySort::ALL,
+                            Some(self.library_sort),
+                            Message::LibrarySortChanged,
+                        ),
+                    ]
+                    .spacing(6),
+                    common::section_label("SECURITY"),
                     iced::widget::checkbox(self.security.auto_lock_enabled)
                         .label("Automatic locking")
                         .on_toggle(Message::AutoLockToggled),
@@ -383,6 +423,34 @@ mod tests {
         state.error = Some("Passwords do not match".into());
         let mut ui = iced_test::simulator(state.view());
         assert!(ui.find("Passwords do not match").is_ok());
+    }
+
+    #[test]
+    fn test_ui_library_preferences_render() {
+        let vault = make_test_vault();
+        let state = State::new(vault, ThemePreference::System, Config::default().security)
+            .with_preferences(LibraryViewMode::List, LibrarySort::Author);
+        let mut ui = iced_test::simulator(state.view());
+        assert!(ui.find("Default view mode").is_ok());
+        assert!(ui.find("Default sort").is_ok());
+    }
+
+    #[test]
+    fn test_library_view_mode_changed_updates_state() {
+        let vault = make_test_vault();
+        let state = State::new(vault, ThemePreference::System, Config::default().security);
+        let mut state = state;
+        let _ = state.update(Message::LibraryViewModeChanged(LibraryViewMode::List));
+        assert_eq!(state.library_view_mode, LibraryViewMode::List);
+    }
+
+    #[test]
+    fn test_library_sort_changed_updates_state() {
+        let vault = make_test_vault();
+        let state = State::new(vault, ThemePreference::System, Config::default().security);
+        let mut state = state;
+        let _ = state.update(Message::LibrarySortChanged(LibrarySort::FileType));
+        assert_eq!(state.library_sort, LibrarySort::FileType);
     }
 
     #[test]
