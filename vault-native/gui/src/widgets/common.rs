@@ -207,11 +207,28 @@ pub fn icon_button<'a, Message: Clone + 'a>(
     color: Option<iced::Color>,
     msg: Message,
 ) -> Element<'a, Message> {
-    let label = label.into();
-    let mut content = text(glyph).size(size);
     if let Some(color) = color {
-        content = content.color(color);
+        icon_button_themed(label, glyph, size, move |_| color, msg)
+    } else {
+        icon_button_themed(label, glyph, size, |theme| tokens(theme).text_muted, msg)
     }
+}
+
+/// An icon-only action whose glyph colour is resolved from the active theme.
+pub fn icon_button_themed<'a, Message: Clone + 'a>(
+    label: impl Into<String>,
+    glyph: &'static str,
+    size: f32,
+    color: impl Fn(&iced::Theme) -> iced::Color + 'a,
+    msg: Message,
+) -> Element<'a, Message> {
+    let label = label.into();
+    let content =
+        text(glyph)
+            .size(size)
+            .style(move |theme: &iced::Theme| iced::widget::text::Style {
+                color: Some(color(theme)),
+            });
     tooltip(
         button(content)
             .padding(Padding::new(spacing::XXS).horizontal(spacing::SM))

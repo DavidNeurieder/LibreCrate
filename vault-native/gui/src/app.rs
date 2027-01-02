@@ -601,6 +601,9 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
         Message::Sidebar(action) => handle_sidebar(app, action),
         Message::WindowResized(width) => {
             app.window_width = width;
+            if let Screen::Library(state) = &mut app.screen {
+                state.set_window_width(width);
+            }
             Task::none()
         }
         Message::SidebarCompactToggled => {

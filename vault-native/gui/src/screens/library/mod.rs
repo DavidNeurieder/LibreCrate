@@ -12,7 +12,7 @@ use super::Navigation;
 use crate::config::{LibrarySort, LibraryViewMode, SavedSearch};
 use crate::theme::tokens;
 use crate::vault::Vault;
-use crate::widgets::{app_shell, common, document_card, sidebar};
+use crate::widgets::{app_shell, common, details_panel, document_card, document_list, sidebar};
 #[allow(unused_imports)]
 use sidebar::SidebarAction;
 use vault_native::db::fts::DocumentSearchHit;
@@ -353,6 +353,8 @@ pub struct State {
     pub rename_name: String,
     /// Whether the contextual details panel is expanded.
     pub details_panel_open: bool,
+    /// Latest window width, used to adapt list columns and details panel width.
+    pub window_width: f32,
 }
 
 impl State {
@@ -370,6 +372,7 @@ impl State {
             filter: LibraryFilter::All,
             view_mode: ViewMode::Grid,
             details_panel_open: false,
+            window_width: 1200.0,
             selection_mode: false,
             selected: HashSet::new(),
             context_menu_id: None,
@@ -406,6 +409,30 @@ impl State {
     /// Seed the persisted saved searches after construction.
     pub fn set_saved_searches(&mut self, saved: Vec<SavedSearch>) {
         self.saved_searches = saved;
+    }
+
+    /// Update the available width for responsive layout decisions.
+    pub fn set_window_width(&mut self, width: f32) {
+        self.window_width = width;
+    }
+
+    fn load_details_for(&mut self, id: String) -> Task<crate::app::Message> {
+        if let Some(doc) = self.documents.iter().find(|d| d.id == id) {
+            self.info_doc_id = Some(id.clone());
+            self.rename_name = doc.title.clone();
+        }
+        self.details_tags.clear();
+        let vault = self.vault.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    vault.db.get_tags_for_document(id).unwrap_or_default()
+                })
+                .await
+                .unwrap_or_default()
+            },
+            |tags| crate::app::Message::Library(Message::DetailsTagsLoaded(tags)),
+        )
     }
 
     /// Seed persisted UI preferences after construction.
@@ -766,6 +793,20 @@ impl State {
             }
             Message::ToggleDetailsPanel => {
                 self.details_panel_open = !self.details_panel_open;
+                if self.details_panel_open && self.info_doc_id.is_none() && self.selected.len() == 1
+                {
+                    let id = self
+                        .selected
+                        .iter()
+                        .next()
+                        .cloned()
+                        .expect("single selection");
+                    return self.load_details_for(id);
+                }
+                if !self.details_panel_open {
+                    self.info_doc_id = None;
+                    self.details_tags.clear();
+                }
                 Task::none()
             }
             Message::ToggleFavorite(id) => {
@@ -850,25 +891,12 @@ impl State {
                 Task::none()
             }
             Message::ShowDocumentInfo(id) => {
-                if let Some(doc) = self.documents.iter().find(|d| d.id == id) {
-                    self.info_doc_id = Some(id.clone());
-                    self.rename_name = doc.title.clone();
-                }
-                self.details_tags.clear();
-                let vault = self.vault.clone();
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            vault.db.get_tags_for_document(id).unwrap_or_default()
-                        })
-                        .await
-                        .unwrap_or_default()
-                    },
-                    |tags| crate::app::Message::Library(Message::DetailsTagsLoaded(tags)),
-                )
+                self.details_panel_open = true;
+                self.load_details_for(id)
             }
             Message::HideDocumentInfo => {
                 self.info_doc_id = None;
+                self.details_panel_open = false;
                 self.details_tags.clear();
                 Task::none()
             }
@@ -1282,7 +1310,12 @@ impl State {
             .into()
         } else if let Some(ref results) = self.search_results {
             if results.is_empty() {
-                common::empty_state("No results found", "Try a different search term.")
+                common::empty_state_with_action(
+                    "No results found",
+                    Some("⌕"),
+                    "Try a different search term.",
+                    Some(("Clear search", Message::ClearSearch)),
+                )
             } else {
                 let list = results
                     .iter()
@@ -1315,22 +1348,27 @@ impl State {
                 } else {
                     "Press Ctrl+I or use Import to add files."
                 };
-                common::empty_state("No documents", hint)
+                common::empty_state_with_action(
+                    "No documents",
+                    Some("▤"),
+                    hint,
+                    if has_active_filters {
+                        Some(("Clear filters", Message::ClearFilters))
+                    } else {
+                        None
+                    },
+                )
             } else {
                 let content: Element<'_, Message> = if self.view_mode == ViewMode::List {
-                    let list =
-                        filtered
-                            .iter()
-                            .fold(Column::new().spacing(6).padding(16), |col, doc| {
-                                let thumb = self.thumbnails.get(&doc.id);
-                                col.push(document_card::list_row(
-                                    doc,
-                                    thumb,
-                                    self.selection_mode,
-                                    self.selected.contains(&doc.id),
-                                ))
-                            });
-                    scrollable(list).into()
+                    document_list::view(
+                        &filtered,
+                        &self.thumbnails,
+                        self.selection_mode,
+                        &self.selected,
+                        self.sort_option,
+                        self.window_width,
+                        &self.collections,
+                    )
                 } else {
                     let grid = filtered.chunks(4).fold(
                         Column::new().spacing(12).padding(16),
@@ -1427,7 +1465,16 @@ impl State {
         let mut main_row = row![content_area].height(Length::Fill);
         if let Some(doc_id) = details_doc_id {
             if let Some(doc) = self.documents.iter().find(|d| d.id == *doc_id) {
-                main_row = main_row.push(self.info_panel(doc));
+                // Hide the panel on narrow windows where it would crowd the grid.
+                if self.window_width >= 700.0 {
+                    main_row = main_row.push(details_panel::view(
+                        doc,
+                        &self.collections,
+                        &self.details_tags,
+                        &self.rename_name,
+                        self.window_width,
+                    ));
+                }
             }
         }
 
@@ -1521,143 +1568,6 @@ impl State {
                 background: Some(iced::Background::Color(tokens(theme).overlay)),
                 ..Default::default()
             })
-            .into()
-    }
-
-    fn meta_row<'a>(label: &'a str, value: String) -> Element<'a, Message> {
-        row![
-            text(label)
-                .size(12)
-                .width(Length::Fixed(88.0))
-                .style(|theme: &iced::Theme| iced::widget::text::Style {
-                    color: Some(tokens(theme).text_muted),
-                }),
-            text(value).size(12),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center)
-        .into()
-    }
-
-    fn info_panel(&self, doc: &DocumentRow) -> Element<'_, Message> {
-        let mime_display = doc
-            .mime_type
-            .split('/')
-            .next_back()
-            .unwrap_or(&doc.mime_type)
-            .to_uppercase();
-
-        let imported_display = if doc.imported_at > 0 {
-            common::format_relative_timestamp(doc.imported_at)
-        } else {
-            "Unknown".into()
-        };
-
-        let opened_display = common::format_relative_timestamp(doc.last_opened_at);
-
-        let page_display = if doc.page_count > 0 {
-            doc.page_count.to_string()
-        } else {
-            "-".into()
-        };
-
-        let collection_name = doc
-            .collection_id
-            .as_ref()
-            .and_then(|id| self.collections.iter().find(|c| &c.id == id))
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| "-".into());
-
-        let mut details = column![
-            row![
-                text("Details").size(16),
-                text("").width(Length::Fill),
-                button(text("×").size(14))
-                    .on_press(Message::HideDocumentInfo)
-                    .style(|theme: &iced::Theme, _status| button::Style {
-                        text_color: tokens(theme).text_muted,
-                        background: None,
-                        border: iced::Border::default(),
-                        ..Default::default()
-                    }),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            row![
-                text("Title")
-                    .size(12)
-                    .width(Length::Fixed(88.0))
-                    .style(|theme: &iced::Theme| iced::widget::text::Style {
-                        color: Some(tokens(theme).text_muted),
-                    }),
-                text_input("Document title", &self.rename_name)
-                    .on_input(Message::RenameNameChanged)
-                    .on_submit(Message::ConfirmRename(doc.id.clone()))
-                    .width(Length::Fill),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-        ]
-        .spacing(8);
-
-        details = details.push(Self::meta_row("Type", mime_display));
-        details = details.push(Self::meta_row("Size", format_file_size(doc.file_size)));
-        details = details.push(Self::meta_row("Pages", page_display));
-        details = details.push(Self::meta_row(
-            "Author",
-            if doc.author.is_empty() {
-                "-".into()
-            } else {
-                doc.author.clone()
-            },
-        ));
-        details = details.push(Self::meta_row("Collection", collection_name));
-        details = details.push(Self::meta_row("Imported", imported_display));
-        details = details.push(Self::meta_row("Last opened", opened_display));
-
-        if doc.page_count > 0 && doc.current_page > 0 {
-            let progress = (doc.current_page as f32 / doc.page_count as f32).clamp(0.0, 1.0);
-            details = details.push(common::progress_bar(progress));
-            details = details.push(common::muted(format!(
-                "{} of {} pages",
-                doc.current_page, doc.page_count
-            )));
-        }
-
-        if !self.details_tags.is_empty() {
-            let mut tags_row = Row::new().spacing(6);
-            for tag in &self.details_tags {
-                tags_row = tags_row.push(
-                    container(text(tag.name.clone()).size(11))
-                        .padding(iced::Padding::new(2.0).horizontal(8.0))
-                        .style(|theme| {
-                            let t = tokens(theme);
-                            container::Style {
-                                background: Some(iced::Background::Color(t.accent_soft)),
-                                border: iced::Border {
-                                    radius: crate::theme::radius::PILL.into(),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            }
-                        }),
-                );
-            }
-            details = details.push(tags_row);
-        }
-
-        details = details.push(
-            row![
-                common::subtle_button("Open").on_press(Message::OpenDocument(doc.id.clone())),
-                common::subtle_button("Delete").on_press(Message::RequestDelete(doc.id.clone())),
-            ]
-            .spacing(8),
-        );
-
-        container(details.spacing(10).padding(16))
-            .width(Length::Fixed(320.0))
-            .height(Length::Fill)
-            .style(common::sidebar_style())
             .into()
     }
 
@@ -1794,16 +1704,6 @@ fn duplicate_ids(docs: &[DocumentRow]) -> HashSet<String> {
         })
         .map(|doc| doc.id.clone())
         .collect()
-}
-
-fn format_file_size(bytes: i64) -> String {
-    if bytes < 1024 {
-        format!("{} B", bytes)
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
 }
 
 fn open_navigation(doc: &DocumentRow, vault: Arc<Vault>) -> Navigation {

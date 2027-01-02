@@ -744,3 +744,49 @@ fn test_ui_card_click_opens_document() {
         .iter()
         .any(|m| matches!(m, Message::OpenDocument(id) if id == "doc-1")));
 }
+
+#[test]
+fn test_card_icon_actions_emit_their_own_messages() {
+    let doc = sample_doc("doc-1", false, 0, 0, None);
+    for element in [
+        crate::widgets::document_card::view(&doc, None, false, false),
+        crate::widgets::document_card::list_row(&doc, None, false, false),
+    ] {
+        let mut ui = iced_test::simulator(element);
+        ui.click("☆").unwrap();
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Message::ToggleFavorite(id) if id == "doc-1")),
+            "card quick action should emit ToggleFavorite, got {msgs:?}"
+        );
+        assert!(
+            !msgs.iter().any(|m| matches!(m, Message::OpenDocument(_))),
+            "quick action must not also open the document"
+        );
+    }
+}
+
+#[test]
+fn test_sort_options_cover_spec_fields() {
+    let mut docs = vec![
+        sample_doc("a", false, 0, 0, None),
+        sample_doc("b", false, 0, 0, None),
+    ];
+    docs[0].author = "Zoe".into();
+    docs[1].author = "Amy".into();
+    docs[0].mime_type = "application/pdf".into();
+    docs[1].mime_type = "application/epub+zip".into();
+    docs[0].current_page = 2;
+    docs[1].current_page = 8;
+
+    State::sorted_documents(&mut docs, SortOption::Author);
+    assert_eq!(docs[0].id, "b");
+    State::sorted_documents(&mut docs, SortOption::FileType);
+    assert_eq!(docs[0].id, "b");
+    State::sorted_documents(&mut docs, SortOption::ReadingProgress);
+    assert_eq!(docs[0].id, "b");
+    for sort in SortOption::ALL {
+        assert_eq!(*sort, SortOption::from_config(sort.to_config()));
+    }
+}
