@@ -1369,91 +1369,6 @@ impl State {
                 n => format!("{n} documents"),
             }
         );
-        let title_bar = common::page_header(
-            "Library",
-            Some(subtitle),
-            vec![common::primary_button("+ Import", Message::Import).into()],
-        );
-
-        let search_field: Element<'_, Message> = {
-            let input = text_input("Search your library...", &self.search_query)
-                .id(iced::widget::Id::new(SEARCH_INPUT_ID))
-                .on_input(Message::SearchChanged)
-                .on_submit(Message::Search)
-                .padding(iced::Padding {
-                    top: 8.0,
-                    right: if self.search_query.is_empty() {
-                        12.0
-                    } else {
-                        34.0
-                    },
-                    bottom: 8.0,
-                    left: 12.0,
-                })
-                .style(common::text_input_style)
-                .width(Length::Fill);
-            if self.search_query.is_empty() {
-                input.into()
-            } else {
-                let clear = container(
-                    button(text("×").size(14))
-                        .padding(iced::Padding::new(2.0).horizontal(8.0))
-                        .style(common::borderless_button_style)
-                        .on_press(Message::ClearSearch),
-                )
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(iced::alignment::Horizontal::Right)
-                .align_y(iced::alignment::Vertical::Center)
-                .padding(iced::Padding::new(0.0).right(4.0));
-                iced::widget::stack![input, clear].into()
-            }
-        };
-
-        let toolbar = common::elevated_bar(
-            row![
-                search_field,
-                if self.search_query.trim().is_empty() {
-                    row![].into()
-                } else {
-                    let save_search: Element<'_, Message> = common::subtle_button("Save search")
-                        .on_press(Message::SaveSearch)
-                        .into();
-                    save_search
-                },
-                common::subtle_button(if self.selection_mode {
-                    "Done"
-                } else {
-                    "Select"
-                })
-                .on_press(Message::ToggleSelectionMode),
-                common::chip(
-                    "Grid",
-                    self.view_mode == ViewMode::Grid,
-                    Message::ViewModeChanged(ViewMode::Grid)
-                ),
-                common::chip(
-                    "List",
-                    self.view_mode == ViewMode::List,
-                    Message::ViewModeChanged(ViewMode::List)
-                ),
-                common::icon_button(
-                    if self.details_panel_open {
-                        "Hide details panel"
-                    } else {
-                        "Show details panel"
-                    },
-                    "i",
-                    15.0,
-                    None,
-                    Message::ToggleDetailsPanel,
-                ),
-            ]
-            .spacing(crate::theme::spacing::SM)
-            .padding(iced::Padding::new(8.0).left(16.0).right(16.0))
-            .align_y(iced::Alignment::Center),
-        );
-
         let cleanup: Element<'_, Message> =
             if self.filter == LibraryFilter::Duplicates && !self.documents.is_empty() {
                 common::subtle_button("Keep newest only")
@@ -1502,20 +1417,89 @@ impl State {
                 .push(common::subtle_button("Clear filters").on_press(Message::ClearFilters));
         }
 
-        let mut filter_elements = row![
+        // All toolbar and filter controls live in the single page header block.
+        let mut controls_row = row![
+            common::subtle_button(if self.selection_mode {
+                "Done"
+            } else {
+                "Select"
+            })
+            .on_press(Message::ToggleSelectionMode),
+            common::chip(
+                "Grid",
+                self.view_mode == ViewMode::Grid,
+                Message::ViewModeChanged(ViewMode::Grid)
+            ),
+            common::chip(
+                "List",
+                self.view_mode == ViewMode::List,
+                Message::ViewModeChanged(ViewMode::List)
+            ),
+            common::icon_button(
+                if self.details_panel_open {
+                    "Hide details panel"
+                } else {
+                    "Show details panel"
+                },
+                "i",
+                15.0,
+                None,
+                Message::ToggleDetailsPanel,
+            ),
             sort_picker,
             cleanup,
-            text("").width(Length::Fill),
-            filter_row,
         ]
-        .spacing(10)
+        .spacing(crate::theme::spacing::SM)
         .align_y(iced::Alignment::Center);
-        if has_active_filters {
-            filter_elements = filter_elements.push(active_filters);
+        if !self.search_query.trim().is_empty() {
+            controls_row = controls_row
+                .push(common::subtle_button("Save search").on_press(Message::SaveSearch));
         }
-        let filter_bar = common::elevated_bar(
-            filter_elements.padding(iced::Padding::new(8.0).left(16.0).right(16.0)),
-        );
+
+        let mut filter_controls = row![filter_row]
+            .spacing(crate::theme::spacing::SM)
+            .align_y(iced::Alignment::Center);
+        if has_active_filters {
+            filter_controls = filter_controls.push(active_filters);
+        }
+
+        // Single header block (title + controls). No separate toolbar/filter bars.
+        let title_bar = container(
+            column![
+                row![
+                    column![
+                        text("Library")
+                            .size(crate::theme::typography::PAGE_TITLE)
+                            .font(iced::Font {
+                                weight: iced::font::Weight::Bold,
+                                ..iced::Font::DEFAULT
+                            }),
+                        common::muted(subtitle).size(crate::theme::typography::BODY),
+                    ]
+                    .spacing(2),
+                    Space::new().width(Length::Fill),
+                    common::primary_button("+ Import", Message::Import),
+                ]
+                .spacing(spacing::MD)
+                .align_y(iced::Alignment::Center),
+                controls_row,
+                filter_controls,
+            ]
+            .spacing(spacing::SM),
+        )
+        .width(Length::Fill)
+        .padding(
+            iced::Padding::new(spacing::SM)
+                .left(spacing::MD)
+                .right(spacing::MD),
+        )
+        .style(|theme| {
+            let t = tokens(theme);
+            container::Style {
+                background: Some(iced::Background::Color(t.surface)),
+                ..Default::default()
+            }
+        });
 
         let body: Element<'_, Message> = if self.loading {
             container(text("Loading documents...").size(16))
@@ -1660,7 +1644,7 @@ impl State {
             })
             .collect();
 
-        let mut content_area = column![toolbar, filter_bar];
+        let mut content_area = column![];
         if let Some(status) = &self.import_status {
             let (level, message) = match status {
                 ImportStatus::Importing => (
@@ -1893,6 +1877,7 @@ impl State {
             false,
             "",
             "",
+            &self.search_query,
         );
         app_shell::view(sidebar_view, None, self.view_content(), map_sidebar_action)
     }

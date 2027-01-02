@@ -1,4 +1,6 @@
-use iced::widget::{button, column, container, row, rule, scrollable, text, Column, Space};
+use iced::widget::{
+    button, column, container, row, rule, scrollable, text, text_input, Column, Space,
+};
 use iced::{Element, Length, Padding};
 use std::collections::HashMap;
 use vault_native::db::queries::{CollectionRow, DocumentRow, TagRow};
@@ -89,6 +91,9 @@ pub enum SidebarAction {
     SelectFilter(LibraryFilter),
     RunSavedSearch(String),
     RemoveSavedSearch(String),
+    SearchChanged(String),
+    SearchSubmit,
+    SearchClear,
     Import,
     BackupAndRestore,
     ExportDocuments,
@@ -147,6 +152,9 @@ fn nav_button(
     }
 }
 
+/// ID of the library search input (shared so the library Ctrl+F handler can focus it).
+pub const SEARCH_INPUT_ID: &str = "library-search";
+
 /// Permanent left navigation for authenticated screens.
 pub fn view(
     snapshot: &SidebarSnapshot,
@@ -155,6 +163,7 @@ pub fn view(
     compact: bool,
     vault_name: &str,
     security_status: &str,
+    search_query: &str,
 ) -> Element<'static, SidebarAction> {
     // Own the inputs so the resulting element tree has no borrowed lifetimes.
     let snapshot = snapshot.clone();
@@ -163,7 +172,50 @@ pub fn view(
     let security_status = security_status.to_string();
     let counts = &snapshot.counts;
     let library_active = active_screen == ShellScreen::Library;
+    let search_query = search_query.to_string();
     let mut nav = Column::new().spacing(2).padding(spacing::XS);
+
+    // Search at the top of the left panel.
+    if !compact {
+        let search_input = text_input("Search your library...", &search_query)
+            .id(iced::widget::Id::new(SEARCH_INPUT_ID))
+            .on_input(SidebarAction::SearchChanged)
+            .on_submit(SidebarAction::SearchSubmit)
+            .padding(iced::Padding {
+                top: 8.0,
+                right: if search_query.is_empty() { 12.0 } else { 34.0 },
+                bottom: 8.0,
+                left: 12.0,
+            })
+            .style(common::text_input_style)
+            .width(Length::Fill);
+        let search_field: Element<'static, SidebarAction> = if search_query.is_empty() {
+            search_input.into()
+        } else {
+            let clear = container(
+                button(text("×").size(14))
+                    .padding(iced::Padding::new(2.0).horizontal(8.0))
+                    .style(common::borderless_button_style)
+                    .on_press(SidebarAction::SearchClear),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Right)
+            .align_y(iced::alignment::Vertical::Center)
+            .padding(iced::Padding::new(0.0).right(4.0));
+            iced::widget::stack![search_input, clear].into()
+        };
+        nav = nav
+            .push(container(search_field).padding(Padding::new(spacing::XXS).bottom(spacing::XS)));
+    } else {
+        nav = nav.push(common::icon_button(
+            "Search",
+            "⌕",
+            typography::BODY,
+            None,
+            SidebarAction::SelectFilter(LibraryFilter::All),
+        ));
+    }
 
     nav = nav.push(section("LIBRARY", compact));
     nav = nav.push(nav_button(

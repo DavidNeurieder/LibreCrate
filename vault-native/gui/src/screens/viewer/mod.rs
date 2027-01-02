@@ -1607,58 +1607,59 @@ impl State {
             }
         };
 
-        // Grouped toolbar: each row is a labelled cluster of related controls.
-        let toolbar = column![
-            row![
-                common::section_label("Zoom"),
-                common::icon_button("Zoom out", "-", 14.0, None, Message::ZoomOut),
-                zoom_pill,
-                common::icon_button("Zoom in", "+", 14.0, None, Message::ZoomIn),
-                common::subtle_button("Reset").on_press(Message::ResetZoom),
-                common::subtle_button("Fit width").on_press(Message::FitWidth),
-                common::subtle_button("Fit page").on_press(Message::FitPage),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            row![
-                common::section_label("Navigate"),
+        // Single toolbar row (one header).
+        let toolbar = Row::new()
+            .push(common::icon_button(
+                "Zoom out",
+                "-",
+                14.0,
+                None,
+                Message::ZoomOut,
+            ))
+            .push(zoom_pill)
+            .push(common::icon_button(
+                "Zoom in",
+                "+",
+                14.0,
+                None,
+                Message::ZoomIn,
+            ))
+            .push(common::subtle_button("Reset").on_press(Message::ResetZoom))
+            .push(common::subtle_button("Fit width").on_press(Message::FitWidth))
+            .push(common::subtle_button("Fit page").on_press(Message::FitPage))
+            .push(
                 text(format!("Page {top_page}/{count}", count = self.page_count))
                     .size(typography::SECONDARY)
                     .style(|theme: &iced::Theme| text::Style {
                         color: Some(tokens(theme).text_muted),
                     }),
+            )
+            .push(
                 text_input("Page", &self.page_input)
                     .on_input(Message::PageInputChanged)
                     .on_submit(Message::PageInputSubmit)
                     .width(Length::Fixed(60.0))
                     .style(common::text_input_style),
-                common::subtle_button("Go").on_press(Message::PageInputSubmit),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            row![
-                common::section_label("Search"),
-                search_field,
-                common::subtle_button("Search").on_press(Message::SearchSubmit),
+            )
+            .push(common::subtle_button("Go").on_press(Message::PageInputSubmit))
+            .push(Space::new().width(Length::Fill))
+            .push(search_field)
+            .push(common::subtle_button("Search").on_press(Message::SearchSubmit))
+            .push(
                 common::subtle_button("↑")
                     .on_press_maybe(has_results.then_some(Message::SearchPrev)),
+            )
+            .push(
                 common::subtle_button("↓")
                     .on_press_maybe(has_results.then_some(Message::SearchNext)),
-                Space::new().width(Length::Fill),
-            ]
+            )
+            .push(common::subtle_button("Contents").on_press(Message::ToggleOutline))
+            .push(common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails))
+            .push(common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen))
+            .push(common::subtle_button("Open externally").on_press(Message::OpenExternally))
             .spacing(8)
-            .align_y(iced::Alignment::Center),
-            row![
-                common::section_label("Panels"),
-                common::subtle_button("Contents").on_press(Message::ToggleOutline),
-                common::subtle_button("Thumbnails").on_press(Message::ToggleThumbnails),
-                common::subtle_button("Fullscreen").on_press(Message::ToggleFullscreen),
-                common::subtle_button("Open externally").on_press(Message::OpenExternally),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-        ]
-        .spacing(8);
+            .align_y(iced::Alignment::Center)
+            .width(Length::Fill);
 
         let toolbar_bar =
             common::elevated_bar(toolbar.padding(iced::Padding::new(8.0).left(16.0).right(16.0)));

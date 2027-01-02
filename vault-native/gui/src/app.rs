@@ -735,6 +735,51 @@ fn handle_sidebar(app: &mut App, action: sidebar::SidebarAction) -> Task<Message
             app,
             Message::Library(screens::library::Message::RemoveSavedSearch(query)),
         ),
+        SidebarAction::SearchChanged(query) => {
+            if matches!(app.screen, Screen::Library(_)) {
+                update(
+                    app,
+                    Message::Library(screens::library::Message::SearchChanged(query)),
+                )
+            } else if let Some(vault) = app.vault() {
+                let task = handle_navigation(app, Navigation::Library(vault));
+                let apply = update(
+                    app,
+                    Message::Library(screens::library::Message::SearchChanged(query)),
+                );
+                Task::batch([task, apply])
+            } else {
+                Task::none()
+            }
+        }
+        SidebarAction::SearchSubmit => {
+            if matches!(app.screen, Screen::Library(_)) {
+                update(app, Message::Library(screens::library::Message::Search))
+            } else if let Some(vault) = app.vault() {
+                let task = handle_navigation(app, Navigation::Library(vault));
+                let apply = update(app, Message::Library(screens::library::Message::Search));
+                Task::batch([task, apply])
+            } else {
+                Task::none()
+            }
+        }
+        SidebarAction::SearchClear => {
+            if matches!(app.screen, Screen::Library(_)) {
+                update(
+                    app,
+                    Message::Library(screens::library::Message::ClearSearch),
+                )
+            } else if let Some(vault) = app.vault() {
+                let task = handle_navigation(app, Navigation::Library(vault));
+                let apply = update(
+                    app,
+                    Message::Library(screens::library::Message::ClearSearch),
+                );
+                Task::batch([task, apply])
+            } else {
+                Task::none()
+            }
+        }
         SidebarAction::Import => {
             if matches!(app.screen, Screen::Library(_)) {
                 update(app, Message::Library(screens::library::Message::Import))
@@ -911,6 +956,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 app.compact_sidebar(),
                 &app.vault_name(),
                 &app.security_status(),
+                &state.search_query,
             ),
             None,
             state.view_content().map(Message::Library),
@@ -924,6 +970,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 app.compact_sidebar(),
                 &app.vault_name(),
                 &app.security_status(),
+                "",
             ),
             None,
             state.view().map(Message::Settings),
@@ -937,6 +984,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 app.compact_sidebar(),
                 &app.vault_name(),
                 &app.security_status(),
+                "",
             ),
             None,
             state.view().map(Message::Export),
@@ -950,6 +998,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 app.compact_sidebar(),
                 &app.vault_name(),
                 &app.security_status(),
+                "",
             ),
             None,
             state.view().map(Message::ExportDocs),
