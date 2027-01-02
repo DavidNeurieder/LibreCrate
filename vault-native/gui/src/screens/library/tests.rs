@@ -918,3 +918,21 @@ fn test_delete_collection_removes_collection() {
     let collections = vault.list_collections().unwrap();
     assert!(collections.is_empty());
 }
+
+#[test]
+fn test_load_more_increases_list_visible() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault.clone());
+    let before = state.list_visible;
+    let _ = state.update(Message::LoadMoreList);
+    assert_eq!(state.list_visible, before + LIST_VISIBLE_CAP);
+}
+
+#[test]
+fn test_documents_loaded_resets_list_visible() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault.clone());
+    state.list_visible = 5;
+    let _ = state.update(Message::DocumentsLoaded(Ok(vec![])));
+    assert_eq!(state.list_visible, LIST_VISIBLE_CAP);
+}

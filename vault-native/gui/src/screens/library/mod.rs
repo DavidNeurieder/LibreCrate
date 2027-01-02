@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use super::Navigation;
 use crate::config::{LibrarySort, LibraryViewMode, SavedSearch};
-use crate::theme::tokens;
+use crate::theme::{spacing, tokens};
 use crate::vault::Vault;
 use crate::widgets::{app_shell, common, details_panel, document_card, document_list, sidebar};
 #[allow(unused_imports)]
@@ -250,6 +250,10 @@ const SEARCH_INPUT_ID: &str = "library-search";
 /// How long a deletion can be undone before it is committed to the vault.
 const DELETE_UNDO_SECONDS: u64 = 8;
 
+/// Maximum number of list rows rendered at once; more become available via
+/// the "Load more" action.
+const LIST_VISIBLE_CAP: usize = 60;
+
 /// A deletion that is staged in memory and can still be undone.
 pub struct DeletionBatch {
     pub token: u64,
@@ -366,6 +370,7 @@ pub enum Message {
     StartDeleteTarget(DeleteTarget),
     ConfirmDeleteTarget,
     CancelDeleteTarget,
+    LoadMoreList,
     ThumbnailLoaded(String, image::Handle),
     Noop,
 }
@@ -410,6 +415,8 @@ pub struct State {
     pub name_edit_text: String,
     /// Pending destructive delete confirmation (collection/tag).
     pub delete_target: Option<DeleteTarget>,
+    /// Number of list rows currently rendered (bounded for large libraries).
+    pub list_visible: usize,
 }
 
 impl State {
@@ -433,6 +440,7 @@ impl State {
             name_edit: None,
             name_edit_text: String::new(),
             delete_target: None,
+            list_visible: LIST_VISIBLE_CAP,
             selection_mode: false,
             selected: HashSet::new(),
             context_menu_id: None,
@@ -612,6 +620,7 @@ impl State {
         match message {
             Message::SearchChanged(query) => {
                 self.search_query = query;
+                self.list_visible = LIST_VISIBLE_CAP;
                 Task::none()
             }
             Message::ClearSearch => {
@@ -837,10 +846,12 @@ impl State {
             Message::SortChanged(sort) => {
                 self.sort_option = sort;
                 Self::sorted_documents(&mut self.documents, self.sort_option);
+                self.list_visible = LIST_VISIBLE_CAP;
                 Task::none()
             }
             Message::FilterChanged(filter) => {
                 self.type_filter = filter;
+                self.list_visible = LIST_VISIBLE_CAP;
                 Task::none()
             }
             Message::ClearFilters => {
@@ -849,6 +860,7 @@ impl State {
                 self.tag_document_ids = None;
                 self.search_query.clear();
                 self.search_results = None;
+                self.list_visible = LIST_VISIBLE_CAP;
                 Task::none()
             }
             Message::ToggleDetailsPanel => {
@@ -1096,6 +1108,10 @@ impl State {
                 self.delete_target = None;
                 Task::none()
             }
+            Message::LoadMoreList => {
+                self.list_visible += LIST_VISIBLE_CAP;
+                Task::none()
+            }
             Message::ShowDocumentInfo(id) => {
                 self.details_panel_open = true;
                 self.load_details_for(id)
@@ -1172,6 +1188,7 @@ impl State {
             Message::DocumentsLoaded(Ok(mut docs)) => {
                 Self::sorted_documents(&mut docs, self.sort_option);
                 self.documents = docs;
+                self.list_visible = LIST_VISIBLE_CAP;
                 self.loading = false;
                 self.thumbnails.clear();
                 let vault = self.vault.clone();
@@ -1577,15 +1594,26 @@ impl State {
                 )
             } else {
                 let content: Element<'_, Message> = if self.view_mode == ViewMode::List {
-                    document_list::view(
-                        &filtered,
+                    let visible = self.list_visible.min(filtered.len());
+                    let list = document_list::view(
+                        &filtered[..visible],
                         &self.thumbnails,
                         self.selection_mode,
                         &self.selected,
                         self.sort_option,
                         self.window_width,
                         &self.collections,
-                    )
+                    );
+                    if filtered.len() > visible {
+                        column![
+                            list,
+                            common::subtle_button("Load more").on_press(Message::LoadMoreList)
+                        ]
+                        .spacing(spacing::XS)
+                        .into()
+                    } else {
+                        list
+                    }
                 } else {
                     let grid = filtered.chunks(4).fold(
                         Column::new().spacing(12).padding(16),
@@ -1918,18 +1946,18 @@ impl State {
                 .width(Length::Fixed(320.0)),
             text("This action cannot be undone.")
                 .size(11)
-                .color(iced::Color::from_rgb(0.7, 0.5, 0.5)),
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(tokens(theme).text_muted),
+                }),
             row![
                 crate::widgets::common::subtle_button("Cancel").on_press(Message::CancelDelete),
                 button(text("Delete").size(13).color(iced::Color::WHITE))
                     .on_press(Message::ConfirmDelete(doc_id))
-                    .style(|_theme, _status| button::Style {
+                    .style(|theme, _status| button::Style {
                         text_color: iced::Color::WHITE,
-                        background: Some(iced::Background::Color(iced::Color::from_rgb(
-                            0.7, 0.2, 0.2
-                        ))),
+                        background: Some(iced::Background::Color(tokens(theme).danger)),
                         border: iced::Border {
-                            color: iced::Color::from_rgb(0.8, 0.3, 0.3),
+                            color: tokens(theme).danger,
                             width: 1.0,
                             radius: 6.0.into(),
                         },
@@ -1966,7 +1994,9 @@ impl State {
             .width(Length::Fixed(320.0)),
             text("This action cannot be undone.")
                 .size(11)
-                .color(iced::Color::from_rgb(0.7, 0.5, 0.5)),
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(tokens(theme).text_muted),
+                }),
             row![
                 crate::widgets::common::subtle_button("Cancel").on_press(Message::CancelDelete),
                 button(text("Delete").size(13).color(iced::Color::WHITE))
@@ -2049,7 +2079,9 @@ impl State {
                 .width(Length::Fixed(320.0)),
             text("This action cannot be undone.")
                 .size(11)
-                .color(iced::Color::from_rgb(0.7, 0.5, 0.5)),
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(tokens(theme).text_muted),
+                }),
             row![
                 crate::widgets::common::subtle_button("Cancel")
                     .on_press(Message::CancelDeleteTarget),

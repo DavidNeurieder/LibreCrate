@@ -1521,7 +1521,9 @@ impl State {
         } else if let Some(e) = &self.error {
             container(
                 column![
-                    text(e).size(14).color(iced::Color::from_rgb(1.0, 0.4, 0.4)),
+                    text(e).size(14).style(|theme: &iced::Theme| text::Style {
+                        color: Some(tokens(theme).danger),
+                    }),
                     button("Back").on_press(Message::Back),
                 ]
                 .spacing(12),
