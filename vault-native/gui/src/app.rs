@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::dnd;
 use crate::screens::{self, Navigation};
 use crate::theme::ThemePreference;
+use crate::widgets::{app_shell, sidebar};
 
 #[cfg(target_os = "linux")]
 struct DndPending(Arc<Mutex<VecDeque<PathBuf>>>);
@@ -65,6 +66,9 @@ pub enum Message {
     SecuritySettingsChanged(crate::config::SecuritySettings),
     LockNow,
     IdleWarningDismiss,
+    Sidebar(sidebar::SidebarAction),
+    WindowResized(f32),
+    SidebarCompactToggled,
 }
 
 pub struct App {
@@ -83,6 +87,12 @@ pub struct App {
     pub pending_open: Option<PathBuf>,
     pub idle_lock: vault_native::security::idle_lock::IdleLockState,
     pub idle_warning: Option<u64>,
+    /// Cached sidebar data so the shell renders consistently on every screen.
+    pub sidebar_snapshot: sidebar::SidebarSnapshot,
+    /// Last active library filter (kept across settings/export screens).
+    pub library_filter: screens::library::LibraryFilter,
+    /// Latest known window width, used for automatic compact sidebar mode.
+    pub window_width: f32,
 }
 
 const VIEWER_CACHE_MAX: usize = 2;
@@ -127,6 +137,52 @@ fn is_unlocked_screen(app: &App) -> bool {
             | Screen::ExportDocs(_)
             | Screen::Viewer(_)
     )
+}
+
+impl App {
+    pub fn vault(&self) -> Option<std::sync::Arc<crate::vault::Vault>> {
+        match &self.screen {
+            Screen::Library(s) => Some(s.vault.clone()),
+            Screen::Settings(s) => Some(s.vault.clone()),
+            Screen::Export(s) => Some(s.vault.clone()),
+            Screen::ExportDocs(s) => Some(s.vault.clone()),
+            Screen::Viewer(s) => Some(s.vault_arc()),
+            _ => None,
+        }
+    }
+
+    pub fn sync_sidebar(&mut self) {
+        if let Screen::Library(state) = &self.screen {
+            self.sidebar_snapshot = sidebar::SidebarSnapshot::from_library(state);
+            self.library_filter = state.filter.clone();
+        }
+    }
+
+    pub fn compact_sidebar(&self) -> bool {
+        self.config.sidebar_compact || (self.window_width > 0.0 && self.window_width < 860.0)
+    }
+
+    pub fn vault_name(&self) -> String {
+        self.config
+            .vault_dir
+            .as_ref()
+            .and_then(|dir| dir.file_name())
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Vault".to_string())
+    }
+
+    pub fn security_status(&self) -> String {
+        let security = &self.config.security;
+        let mut status = if security.auto_lock_enabled {
+            format!("Auto-lock {} min", security.timeout_minutes.unwrap_or(15))
+        } else {
+            "Auto-lock off".to_string()
+        };
+        if security.lock_on_suspend {
+            status.push_str(" · suspend");
+        }
+        status
+    }
 }
 
 fn lock_vault(
@@ -231,6 +287,7 @@ fn pending_open_from_args(args: impl Iterator<Item = String>) -> Option<PathBuf>
 
 pub fn boot() -> (App, Task<Message>) {
     let config = Config::load();
+    let initial_window_width = config.window_width as f32;
     let theme = ThemePreference::from_config(&config.theme);
     let pending_open = pending_open_from_args(std::env::args().skip(1));
 
@@ -283,6 +340,9 @@ pub fn boot() -> (App, Task<Message>) {
                 pending_open,
                 idle_lock,
                 idle_warning: None,
+                sidebar_snapshot: sidebar::SidebarSnapshot::default(),
+                library_filter: screens::library::LibraryFilter::All,
+                window_width: initial_window_width,
             },
             {
                 #[cfg(target_os = "linux")]
@@ -311,6 +371,9 @@ pub fn boot() -> (App, Task<Message>) {
                 pending_open,
                 idle_lock,
                 idle_warning: None,
+                sidebar_snapshot: sidebar::SidebarSnapshot::default(),
+                library_filter: screens::library::LibraryFilter::All,
+                window_width: initial_window_width,
             },
             {
                 #[cfg(target_os = "linux")]
@@ -344,7 +407,26 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::Library(msg) => {
             if let Screen::Library(ref mut state) = app.screen {
+                let persist = matches!(
+                    msg,
+                    screens::library::Message::ViewModeChanged(_)
+                        | screens::library::Message::SortChanged(_)
+                        | screens::library::Message::ToggleDetailsPanel
+                        | screens::library::Message::SaveSearch
+                        | screens::library::Message::RemoveSavedSearch(_)
+                );
                 let task = state.update(msg);
+                if persist {
+                    app.config.library_view_mode = match state.view_mode {
+                        screens::library::ViewMode::Grid => crate::config::LibraryViewMode::Grid,
+                        screens::library::ViewMode::List => crate::config::LibraryViewMode::List,
+                    };
+                    app.config.library_sort = state.sort_option.to_config();
+                    app.config.details_panel_open = state.details_panel_open;
+                    app.config.saved_searches = state.saved_searches.clone();
+                    app.config.save_preferences_quietly();
+                }
+                app.sync_sidebar();
                 return task;
             }
             Task::none()
@@ -516,6 +598,16 @@ pub fn update(app: &mut App, message: Message) -> Task<Message> {
                 vault_native::security::idle_lock::ActivityKind::PointerClick,
             ),
         ),
+        Message::Sidebar(action) => handle_sidebar(app, action),
+        Message::WindowResized(width) => {
+            app.window_width = width;
+            Task::none()
+        }
+        Message::SidebarCompactToggled => {
+            app.config.sidebar_compact = !app.config.sidebar_compact;
+            app.config.save_preferences_quietly();
+            Task::none()
+        }
         Message::ReaderZoomChanged(zoom) => {
             app.config.viewer_zoom = zoom;
             if let Err(error) = app.config.save() {
@@ -587,7 +679,86 @@ fn viewer_window_size_task() -> Task<Message> {
         })
 }
 
+fn handle_sidebar(app: &mut App, action: sidebar::SidebarAction) -> Task<Message> {
+    use sidebar::SidebarAction;
+    match action {
+        SidebarAction::SelectFilter(filter) => {
+            if matches!(app.screen, Screen::Library(_)) {
+                update(
+                    app,
+                    Message::Library(screens::library::Message::FilterSelected(filter)),
+                )
+            } else if let Some(vault) = app.vault() {
+                let task = handle_navigation(app, Navigation::Library(vault));
+                let select = update(
+                    app,
+                    Message::Library(screens::library::Message::FilterSelected(filter)),
+                );
+                Task::batch([task, select])
+            } else {
+                Task::none()
+            }
+        }
+        SidebarAction::RunSavedSearch(query) => {
+            if matches!(app.screen, Screen::Library(_)) {
+                update(
+                    app,
+                    Message::Library(screens::library::Message::RunSavedSearch(query)),
+                )
+            } else {
+                app.library_filter = screens::library::LibraryFilter::All;
+                if let Some(vault) = app.vault() {
+                    handle_navigation(app, Navigation::Library(vault))
+                } else {
+                    Task::none()
+                }
+            }
+        }
+        SidebarAction::RemoveSavedSearch(query) => update(
+            app,
+            Message::Library(screens::library::Message::RemoveSavedSearch(query)),
+        ),
+        SidebarAction::Import => {
+            if matches!(app.screen, Screen::Library(_)) {
+                update(app, Message::Library(screens::library::Message::Import))
+            } else if let Some(vault) = app.vault() {
+                let task = handle_navigation(app, Navigation::Library(vault));
+                Task::batch([
+                    task,
+                    update(app, Message::Library(screens::library::Message::Import)),
+                ])
+            } else {
+                Task::none()
+            }
+        }
+        SidebarAction::BackupAndRestore => match app.vault() {
+            Some(vault) => handle_navigation(app, Navigation::Export(vault)),
+            None => Task::none(),
+        },
+        SidebarAction::ExportDocuments => match app.vault() {
+            Some(vault) => handle_navigation(app, Navigation::ExportDocs(vault)),
+            None => Task::none(),
+        },
+        SidebarAction::Settings => match app.vault() {
+            Some(vault) => handle_navigation(app, Navigation::Settings(vault)),
+            None => Task::none(),
+        },
+        SidebarAction::LockNow => note_idle_event(
+            app,
+            vault_native::security::idle_lock::IdleLockEvent::ManualLock,
+        ),
+        SidebarAction::ToggleCompact => update(app, Message::SidebarCompactToggled),
+        SidebarAction::CreateCollection
+        | SidebarAction::RenameCollection(_, _)
+        | SidebarAction::DeleteCollection(_, _)
+        | SidebarAction::CreateTag
+        | SidebarAction::RenameTag(_, _)
+        | SidebarAction::DeleteTag(_, _) => Task::none(),
+    }
+}
+
 fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
+    app.sync_sidebar();
     match nav {
         Navigation::FirstRun => {
             let state = screens::first_run::State::new();
@@ -597,6 +768,11 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
         Navigation::Library(vault) => {
             let (mut state, task) = screens::library::State::new(Arc::clone(&vault));
             state.set_saved_searches(app.config.saved_searches.clone());
+            state.set_preferences(
+                app.config.library_view_mode,
+                app.config.library_sort,
+                app.config.details_panel_open,
+            );
             app.screen = Screen::Library(state);
             match app.pending_open.take() {
                 Some(path) => Task::batch([task, update(app, Message::FileDropped(path))]),
@@ -672,35 +848,86 @@ fn handle_navigation(app: &mut App, nav: Navigation) -> Task<Message> {
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    use iced::widget::{button, column, container, row, text};
+    use iced::widget::{column, container, row, text};
     use iced::Length;
 
     let base = match &app.screen {
         Screen::FirstRun(state) => state.view().map(Message::FirstRun),
         Screen::Unlock(state) => state.view().map(Message::Unlock),
-        Screen::Library(state) => state.view().map(Message::Library),
-        Screen::Settings(state) => state.view().map(Message::Settings),
-        Screen::Export(state) => state.view().map(Message::Export),
-        Screen::ExportDocs(state) => state.view().map(Message::ExportDocs),
         Screen::Viewer(state) => state.view().map(Message::Viewer),
+        Screen::Library(state) => app_shell::view(
+            sidebar::view(
+                &app.sidebar_snapshot,
+                &state.filter,
+                sidebar::ShellScreen::Library,
+                app.compact_sidebar(),
+                &app.vault_name(),
+                &app.security_status(),
+            ),
+            None,
+            state.view_content().map(Message::Library),
+            Message::Sidebar,
+        ),
+        Screen::Settings(state) => app_shell::view(
+            sidebar::view(
+                &app.sidebar_snapshot,
+                &app.library_filter,
+                sidebar::ShellScreen::Settings,
+                app.compact_sidebar(),
+                &app.vault_name(),
+                &app.security_status(),
+            ),
+            None,
+            state.view().map(Message::Settings),
+            Message::Sidebar,
+        ),
+        Screen::Export(state) => app_shell::view(
+            sidebar::view(
+                &app.sidebar_snapshot,
+                &app.library_filter,
+                sidebar::ShellScreen::Export,
+                app.compact_sidebar(),
+                &app.vault_name(),
+                &app.security_status(),
+            ),
+            None,
+            state.view().map(Message::Export),
+            Message::Sidebar,
+        ),
+        Screen::ExportDocs(state) => app_shell::view(
+            sidebar::view(
+                &app.sidebar_snapshot,
+                &app.library_filter,
+                sidebar::ShellScreen::ExportDocs,
+                app.compact_sidebar(),
+                &app.vault_name(),
+                &app.security_status(),
+            ),
+            None,
+            state.view().map(Message::ExportDocs),
+            Message::Sidebar,
+        ),
     };
     let Some(seconds) = app.idle_warning else {
         return base;
     };
     let banner = container(
         row![
-            text(format!("Vault will lock in {seconds} seconds.")).size(14),
-            button("Stay unlocked").on_press(Message::IdleWarningDismiss),
-            button("Lock now").on_press(Message::LockNow),
+            text(format!("Vault will lock in {seconds} seconds."))
+                .size(crate::theme::typography::BODY)
+                .width(Length::Fill),
+            crate::widgets::common::subtle_button("Stay unlocked")
+                .on_press(Message::IdleWarningDismiss),
+            crate::widgets::common::subtle_button("Lock now").on_press(Message::LockNow),
         ]
-        .spacing(12)
+        .spacing(crate::theme::spacing::SM)
         .align_y(iced::Alignment::Center),
     )
-    .padding(10)
+    .padding(crate::theme::spacing::XS)
     .width(Length::Fill)
     .style(|theme: &iced::Theme| container::Style {
         background: Some(iced::Background::Color(
-            crate::theme::tokens(theme).surface_raised,
+            crate::theme::tokens(theme).warning_soft,
         )),
         ..Default::default()
     });
@@ -708,10 +935,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
 }
 
 pub fn subscription(state: &App) -> Subscription<Message> {
-    let mut subs: Vec<Subscription<Message>> = Vec::new();
-    subs.push(iced::event::listen_with(drop_event_handler));
-    subs.push(iced::window::close_requests().map(Message::WindowCloseRequested));
-    subs.push(iced::event::listen_with(activity_event_handler));
+    let mut subs: Vec<Subscription<Message>> = vec![
+        iced::event::listen_with(drop_event_handler),
+        iced::window::close_requests().map(Message::WindowCloseRequested),
+        iced::event::listen_with(activity_event_handler),
+        iced::window::resize_events().map(|(_id, size)| Message::WindowResized(size.width)),
+    ];
     if is_unlocked_screen(state) {
         subs.push(iced::time::every(std::time::Duration::from_secs(10)).map(|_| Message::IdleTick));
     }
@@ -985,6 +1214,9 @@ mod tests {
                 now_ms(),
             ),
             idle_warning: None,
+            sidebar_snapshot: sidebar::SidebarSnapshot::default(),
+            library_filter: screens::library::LibraryFilter::All,
+            window_width: 1200.0,
         };
         let task = update(&mut app, Message::Navigate(Navigation::FirstRun));
         assert!(matches!(&app.screen, Screen::FirstRun(_)));
@@ -1192,6 +1424,9 @@ mod tests {
                 now_ms(),
             ),
             idle_warning: None,
+            sidebar_snapshot: sidebar::SidebarSnapshot::default(),
+            library_filter: screens::library::LibraryFilter::All,
+            window_width: 1200.0,
         };
         let task = update(&mut app, Message::WindowCloseRequested(wid()));
         assert!(task.units() > 0);
@@ -1265,6 +1500,9 @@ mod tests {
                 now_ms(),
             ),
             idle_warning: None,
+            sidebar_snapshot: sidebar::SidebarSnapshot::default(),
+            library_filter: screens::library::LibraryFilter::All,
+            window_width: 1200.0,
         }
     }
 

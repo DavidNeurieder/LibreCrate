@@ -385,7 +385,7 @@ fn test_ui_library_header_subtitle() {
     let vault = make_test_vault();
     let (state, _task) = State::new(vault);
     let mut ui = iced_test::simulator(state.view());
-    assert!(ui.find("LibreCrate").is_ok());
+    assert!(ui.find("Library").is_ok());
     assert!(ui.find("All documents · 0 documents").is_ok());
 }
 
@@ -395,7 +395,7 @@ fn test_ui_library_export_button() {
     let (mut state, _task) = State::new(vault);
     state.loading = false;
     let mut ui = iced_test::simulator(state.view());
-    ui.click("Export backup").unwrap();
+    ui.click("Backup and restore").unwrap();
     let msgs: Vec<Message> = ui.into_messages().collect();
     assert!(msgs.iter().any(|m| matches!(m, Message::NavigateToExport)));
 }
@@ -405,7 +405,7 @@ fn test_ui_search_placeholder() {
     let vault = make_test_vault();
     let (state, _task) = State::new(vault);
     let mut ui = iced_test::simulator(state.view());
-    assert!(ui.find("Search documents...").is_ok());
+    assert!(ui.find("Search your library...").is_ok());
 }
 
 #[test]

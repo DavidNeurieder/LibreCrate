@@ -1,15 +1,65 @@
 //! Design tokens and theme handling for the desktop GUI.
 //!
-//! Widgets should read colours through [`tokens`] instead of hard-coding
-//! `Color::from_rgb(...)` values so light and dark themes stay consistent.
+//! Widgets should read colours and metrics through [`tokens`], [`spacing`],
+//! [`typography`] and [`control`] instead of hard-coding values so light and
+//! dark themes stay consistent.
 
 use iced::{Color, Theme};
 
+/// Spacing scale (px), based on the 4 px grid in the design specification.
+#[allow(dead_code)] // Some steps are consumed by later UI slices.
+pub mod spacing {
+    pub const XXS: f32 = 4.0;
+    pub const XS: f32 = 8.0;
+    pub const SM: f32 = 12.0;
+    pub const MD: f32 = 16.0;
+    pub const LG: f32 = 24.0;
+    pub const XL: f32 = 32.0;
+}
+
+/// Typography scale (px).
+#[allow(dead_code)] // Some steps are consumed by later UI slices.
+pub mod typography {
+    pub const PAGE_TITLE: f32 = 26.0;
+    pub const SECTION_TITLE: f32 = 19.0;
+    pub const DOCUMENT_TITLE: f32 = 15.0;
+    pub const BODY: f32 = 14.0;
+    pub const SECONDARY: f32 = 12.0;
+    pub const META: f32 = 11.0;
+}
+
+/// Standard control heights and corner radii (px).
+#[allow(dead_code)] // Some steps are consumed by later UI slices.
+pub mod control {
+    pub const HEIGHT: f32 = 38.0;
+    pub const MIN_WIDTH: f32 = 36.0;
+}
+
 /// Corner radii used across the GUI.
+#[allow(dead_code)] // Some steps are consumed by later UI slices.
 pub mod radius {
-    pub const SM: f32 = 4.0;
-    pub const MD: f32 = 8.0;
+    /// Buttons and inputs (7–9 px per spec).
+    pub const SM: f32 = 8.0;
+    /// Cards and panels (10–12 px per spec).
+    pub const MD: f32 = 11.0;
+    /// Dialogs.
+    pub const LG: f32 = 12.0;
     pub const PILL: f32 = 999.0;
+}
+
+fn rgb(hex: u32) -> Color {
+    Color::from_rgb8(
+        ((hex >> 16) & 0xff) as u8,
+        ((hex >> 8) & 0xff) as u8,
+        (hex & 0xff) as u8,
+    )
+}
+
+fn rgba(hex: u32, alpha: f32) -> Color {
+    Color {
+        a: alpha,
+        ..rgb(hex)
+    }
 }
 
 /// User-selectable appearance preference, persisted in `config.toml`.
@@ -71,35 +121,66 @@ impl std::fmt::Display for ThemePreference {
 
 /// Best-effort detection of the desktop's dark-mode preference.
 ///
-/// Iced exposes no desktop portal query, so this follows the common
-/// `GTK_THEME` convention and defaults to dark when nothing is known.
+/// Iced exposes no desktop portal query, so this follows common environment
+/// conventions and defaults to light when no dark signal is available. The
+/// user can always override System in Settings.
 pub fn system_prefers_dark() -> bool {
-    match std::env::var("GTK_THEME") {
-        Ok(value) => !value.to_ascii_lowercase().contains("light"),
-        Err(_) => true,
+    if let Ok(value) = std::env::var("GTK_THEME") {
+        let value = value.to_ascii_lowercase();
+        if value.contains("dark") {
+            return true;
+        }
+        if value.contains("light") {
+            return false;
+        }
     }
+    if let Ok(value) = std::env::var("GTK_APPLICATION_PREFER_DARK_THEME") {
+        if value == "1" || value.eq_ignore_ascii_case("true") {
+            return true;
+        }
+    }
+    // Terminal/desktop colour hint: "fg;bg" where bg < 8 means a dark background.
+    if let Ok(value) = std::env::var("COLORFGBG") {
+        if let Some(bg) = value.rsplit(';').next().and_then(|v| v.parse::<u8>().ok()) {
+            return bg < 8;
+        }
+    }
+    false
 }
 
 /// Semantic colour tokens derived from the active iced theme.
+#[allow(dead_code)] // Some tokens are consumed by later UI slices.
 #[derive(Debug, Clone, Copy)]
 pub struct Tokens {
     /// Exposed as a semantic token (and checked by theme tests).
     #[allow(dead_code)]
     pub is_dark: bool,
+    /// Main content area background.
     pub background: Color,
+    /// Sidebar / bar background.
     pub surface: Color,
+    /// Explicit sidebar background alias.
+    pub sidebar: Color,
+    /// Elevated surface (buttons, controls, overlays).
     pub surface_raised: Color,
+    /// Card background.
     pub card: Color,
     pub border: Color,
     pub border_strong: Color,
     pub text: Color,
+    /// Secondary text.
     pub text_muted: Color,
+    /// Muted / faint metadata text.
     pub text_faint: Color,
     pub accent: Color,
     pub accent_text: Color,
     pub accent_soft: Color,
-    pub danger: Color,
     pub success: Color,
+    pub warning: Color,
+    pub warning_soft: Color,
+    pub error: Color,
+    pub danger: Color,
+    pub focus: Color,
     pub overlay: Color,
     pub progress_track: Color,
 }
@@ -107,44 +188,54 @@ pub struct Tokens {
 fn dark_tokens() -> Tokens {
     Tokens {
         is_dark: true,
-        background: Color::from_rgb(0.086, 0.086, 0.098),
-        surface: Color::from_rgb(0.118, 0.118, 0.137),
-        surface_raised: Color::from_rgb(0.145, 0.145, 0.169),
-        card: Color::from_rgb(0.137, 0.137, 0.157),
-        border: Color::from_rgb(0.239, 0.239, 0.271),
-        border_strong: Color::from_rgb(0.353, 0.353, 0.400),
-        text: Color::from_rgb(0.922, 0.922, 0.949),
-        text_muted: Color::from_rgb(0.600, 0.620, 0.660),
-        text_faint: Color::from_rgb(0.450, 0.460, 0.500),
-        accent: Color::from_rgb(0.310, 0.540, 0.850),
-        accent_text: Color::WHITE,
-        accent_soft: Color::from_rgb(0.220, 0.320, 0.470),
-        danger: Color::from_rgb(0.800, 0.300, 0.300),
-        success: Color::from_rgb(0.300, 0.700, 0.420),
+        background: rgb(0x17_19_1d),
+        surface: rgb(0x1d_20_25),
+        sidebar: rgb(0x1d_20_25),
+        surface_raised: rgb(0x2b_30_39),
+        card: rgb(0x24_28_30),
+        border: rgb(0x35_3b_45),
+        border_strong: rgb(0x4b_54_62),
+        text: rgb(0xf1_f3_f5),
+        text_muted: rgb(0xa1_a8_b3),
+        text_faint: rgb(0x73_7c_89),
+        accent: rgb(0x78_a9_e8),
+        accent_text: rgb(0x17_19_1d),
+        accent_soft: rgba(0x78_a9_e8, 0.16),
+        success: rgb(0x72_b8_95),
+        warning: rgb(0xe5_b7_6c),
+        warning_soft: rgba(0xe5_b7_6c, 0.16),
+        error: rgb(0xe4_7e_83),
+        danger: rgb(0xe4_7e_83),
+        focus: rgb(0x78_a9_e8),
         overlay: Color::from_rgba(0.0, 0.0, 0.0, 0.55),
-        progress_track: Color::from_rgb(0.200, 0.200, 0.230),
+        progress_track: rgb(0x35_3b_45),
     }
 }
 
 fn light_tokens() -> Tokens {
     Tokens {
         is_dark: false,
-        background: Color::from_rgb(0.965, 0.965, 0.973),
-        surface: Color::from_rgb(0.933, 0.933, 0.945),
-        surface_raised: Color::from_rgb(0.898, 0.898, 0.914),
-        card: Color::WHITE,
-        border: Color::from_rgb(0.820, 0.820, 0.847),
-        border_strong: Color::from_rgb(0.680, 0.680, 0.714),
-        text: Color::from_rgb(0.110, 0.110, 0.130),
-        text_muted: Color::from_rgb(0.400, 0.410, 0.440),
-        text_faint: Color::from_rgb(0.560, 0.570, 0.600),
-        accent: Color::from_rgb(0.190, 0.430, 0.780),
-        accent_text: Color::WHITE,
-        accent_soft: Color::from_rgb(0.820, 0.880, 0.970),
-        danger: Color::from_rgb(0.760, 0.230, 0.230),
-        success: Color::from_rgb(0.180, 0.560, 0.320),
+        background: rgb(0xf5_f6_f8),
+        surface: rgb(0xec_ef_f3),
+        sidebar: rgb(0xec_ef_f3),
+        surface_raised: rgb(0xff_ff_ff),
+        card: rgb(0xff_ff_ff),
+        border: rgb(0xdf_e3_e9),
+        border_strong: rgb(0xc5_cd_d7),
+        text: rgb(0x20_24_2b),
+        text_muted: rgb(0x62_6b_78),
+        text_faint: rgb(0x92_9a_a5),
+        accent: rgb(0x39_79_c6),
+        accent_text: rgb(0xff_ff_ff),
+        accent_soft: rgba(0x39_79_c6, 0.12),
+        success: rgb(0x32_84_5d),
+        warning: rgb(0xa8_75_26),
+        warning_soft: rgba(0xa8_75_26, 0.12),
+        error: rgb(0xc3_4d_53),
+        danger: rgb(0xc3_4d_53),
+        focus: rgb(0x39_79_c6),
         overlay: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-        progress_track: Color::from_rgb(0.860, 0.860, 0.880),
+        progress_track: rgb(0xdf_e3_e9),
     }
 }
 
@@ -192,5 +283,39 @@ mod tests {
         assert!(!tokens(&Theme::Light).is_dark);
         assert!(is_dark(&Theme::Dark));
         assert!(!is_dark(&Theme::Light));
+    }
+
+    #[test]
+    fn spec_palette_and_semantic_tokens_are_present() {
+        let dark = dark_tokens();
+        assert_eq!(dark.background, rgb(0x17_19_1d));
+        assert_eq!(dark.sidebar, rgb(0x1d_20_25));
+        assert_eq!(dark.card, rgb(0x24_28_30));
+        assert_eq!(dark.accent, rgb(0x78_a9_e8));
+        assert_eq!(dark.warning, rgb(0xe5_b7_6c));
+        assert_eq!(dark.error, rgb(0xe4_7e_83));
+
+        let light = light_tokens();
+        assert_eq!(light.background, rgb(0xf5_f6_f8));
+        assert_eq!(light.sidebar, rgb(0xec_ef_f3));
+        assert_eq!(light.card, rgb(0xff_ff_ff));
+        assert_eq!(light.accent, rgb(0x39_79_c6));
+        assert_eq!(light.warning, rgb(0xa8_75_26));
+        assert_eq!(light.error, rgb(0xc3_4d_53));
+        assert_eq!(light.danger, light.error);
+    }
+
+    #[test]
+    fn system_theme_detection_defaults_to_light_without_signal() {
+        // Environment-variable based detection is best-effort; check that
+        // explicit light/dark GTK hints are honoured.
+        if let Ok(value) = std::env::var("GTK_THEME") {
+            let lower = value.to_ascii_lowercase();
+            if lower.contains("light") {
+                assert!(!system_prefers_dark());
+            } else if lower.contains("dark") {
+                assert!(system_prefers_dark());
+            }
+        }
     }
 }

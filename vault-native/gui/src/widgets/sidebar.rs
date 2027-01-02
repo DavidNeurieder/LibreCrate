@@ -1,17 +1,16 @@
-use iced::widget::{column, container, scrollable, text, Column, Space};
+use iced::widget::{button, column, container, row, rule, scrollable, text, Column, Space};
 use iced::{Element, Length, Padding};
-use vault_native::db::queries::{CollectionRow, TagRow};
+use std::collections::HashMap;
+use vault_native::db::queries::{CollectionRow, DocumentRow, TagRow};
 
 use crate::config::SavedSearch;
-use crate::screens::library::{self, LibraryFilter};
+use crate::screens::library::LibraryFilter;
+use crate::theme::{spacing, tokens, typography};
 use crate::widgets::common;
 
-/// Data the sidebar needs to render the current library state.
-pub struct SidebarData<'a> {
-    pub selected: &'a LibraryFilter,
-    pub collections: &'a [CollectionRow],
-    pub tags: &'a [TagRow],
-    pub saved_searches: &'a [SavedSearch],
+/// Counts shown next to sidebar navigation entries.
+#[derive(Debug, Clone, Default)]
+pub struct SidebarCounts {
     pub total: usize,
     pub favorites: usize,
     pub recent: usize,
@@ -19,158 +18,374 @@ pub struct SidebarData<'a> {
     pub unread: usize,
     pub recently_imported: usize,
     pub duplicates: usize,
+    pub collections: HashMap<String, usize>,
 }
 
-fn section(label: &'static str) -> Element<'static, library::Message> {
-    container(common::section_label(label))
-        .padding(Padding::new(10.0).top(14.0))
-        .into()
+impl SidebarCounts {
+    pub fn from_documents(docs: &[DocumentRow]) -> Self {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let mut hash_counts: HashMap<&str, usize> = HashMap::new();
+        for doc in docs {
+            if let Some(hash) = doc.content_hash.as_deref().filter(|h| !h.is_empty()) {
+                *hash_counts.entry(hash).or_default() += 1;
+            }
+        }
+        let mut counts = Self {
+            total: docs.len(),
+            favorites: docs.iter().filter(|d| d.is_favorite).count(),
+            recent: docs.iter().filter(|d| d.last_opened_at > 0).count(),
+            continuing: docs.iter().filter(|d| d.current_page > 0).count(),
+            unread: docs.iter().filter(|d| d.last_opened_at == 0).count(),
+            recently_imported: docs
+                .iter()
+                .filter(|d| now - d.imported_at < 7 * 24 * 3600)
+                .count(),
+            duplicates: docs
+                .iter()
+                .filter(|d| {
+                    d.content_hash
+                        .as_deref()
+                        .map(|hash| hash_counts.get(hash).copied().unwrap_or(0) > 1)
+                        .unwrap_or(false)
+                })
+                .count(),
+            collections: HashMap::new(),
+        };
+        for doc in docs {
+            if let Some(id) = &doc.collection_id {
+                *counts.collections.entry(id.clone()).or_default() += 1;
+            }
+        }
+        counts
+    }
 }
 
-/// Persistent left navigation for the library screen.
-pub fn view(data: SidebarData<'_>) -> Element<'_, library::Message> {
-    let selected = data.selected;
+/// Cached sidebar data, kept in `App` so the shell can be rendered on any screen.
+#[derive(Debug, Clone, Default)]
+pub struct SidebarSnapshot {
+    pub counts: SidebarCounts,
+    pub collections: Vec<CollectionRow>,
+    pub tags: Vec<TagRow>,
+    pub saved_searches: Vec<SavedSearch>,
+}
 
-    let mut nav = Column::new().spacing(2).padding(Padding::new(10.0));
+impl SidebarSnapshot {
+    pub fn from_library(state: &crate::screens::library::State) -> Self {
+        Self {
+            counts: SidebarCounts::from_documents(&state.documents),
+            collections: state.collections.clone(),
+            tags: state.tags.clone(),
+            saved_searches: state.saved_searches.clone(),
+        }
+    }
+}
 
-    nav = nav.push(section("LIBRARY"));
-    nav = nav.push(common::nav_item(
-        "All documents",
-        Some(data.total),
-        *selected == LibraryFilter::All,
-        library::Message::FilterSelected(LibraryFilter::All),
+/// App-level navigation and organization actions emitted by the shell sidebar.
+#[allow(dead_code)] // Collection/tag management actions land in P2a.
+#[derive(Debug, Clone)]
+pub enum SidebarAction {
+    SelectFilter(LibraryFilter),
+    RunSavedSearch(String),
+    RemoveSavedSearch(String),
+    Import,
+    BackupAndRestore,
+    ExportDocuments,
+    Settings,
+    LockNow,
+    ToggleCompact,
+    CreateCollection,
+    RenameCollection(String, String),
+    DeleteCollection(String, String),
+    CreateTag,
+    RenameTag(String, String),
+    DeleteTag(String, String),
+}
+
+/// Which screen the shell currently displays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellScreen {
+    Library,
+    Settings,
+    Export,
+    ExportDocs,
+}
+
+fn section(label: &'static str, compact: bool) -> Element<'static, SidebarAction> {
+    if compact {
+        rule::horizontal(1.0)
+            .style(|theme| {
+                let t = tokens(theme);
+                rule::Style {
+                    color: t.border,
+                    radius: 0.0.into(),
+                    fill_mode: rule::FillMode::Full,
+                    snap: false,
+                }
+            })
+            .into()
+    } else {
+        container(common::section_label(label))
+            .padding(Padding::new(spacing::XXS).top(spacing::SM))
+            .into()
+    }
+}
+
+fn nav_button(
+    label: &'static str,
+    glyph: &'static str,
+    count: Option<usize>,
+    active: bool,
+    compact: bool,
+    action: SidebarAction,
+) -> Element<'static, SidebarAction> {
+    if compact {
+        common::icon_button(label, glyph, typography::BODY, None, action)
+    } else {
+        common::nav_item_with_icon(label, Some(glyph), count, active, action).into()
+    }
+}
+
+/// Permanent left navigation for authenticated screens.
+pub fn view(
+    snapshot: &SidebarSnapshot,
+    selected: &LibraryFilter,
+    active_screen: ShellScreen,
+    compact: bool,
+    vault_name: &str,
+    security_status: &str,
+) -> Element<'static, SidebarAction> {
+    // Own the inputs so the resulting element tree has no borrowed lifetimes.
+    let snapshot = snapshot.clone();
+    let selected = selected.clone();
+    let vault_name = vault_name.to_string();
+    let security_status = security_status.to_string();
+    let counts = &snapshot.counts;
+    let library_active = active_screen == ShellScreen::Library;
+    let mut nav = Column::new().spacing(2).padding(spacing::XS);
+
+    nav = nav.push(section("LIBRARY", compact));
+    nav = nav.push(nav_button(
+        "Library",
+        "▤",
+        Some(counts.total),
+        library_active && selected == LibraryFilter::All,
+        compact,
+        SidebarAction::SelectFilter(LibraryFilter::All),
     ));
-    nav = nav.push(common::nav_item(
+    nav = nav.push(nav_button(
         "Favorites",
-        Some(data.favorites),
-        *selected == LibraryFilter::Favorites,
-        library::Message::FilterSelected(LibraryFilter::Favorites),
+        "★",
+        Some(counts.favorites),
+        library_active && selected == LibraryFilter::Favorites,
+        compact,
+        SidebarAction::SelectFilter(LibraryFilter::Favorites),
     ));
-    nav = nav.push(common::nav_item(
-        "Recent",
-        Some(data.recent),
-        *selected == LibraryFilter::Recent,
-        library::Message::FilterSelected(LibraryFilter::Recent),
+    nav = nav.push(nav_button(
+        "Recently opened",
+        "◷",
+        Some(counts.recent),
+        library_active && selected == LibraryFilter::Recent,
+        compact,
+        SidebarAction::SelectFilter(LibraryFilter::Recent),
     ));
-    nav = nav.push(common::nav_item(
+    nav = nav.push(nav_button(
         "Continue reading",
-        Some(data.continuing),
-        *selected == LibraryFilter::ContinueReading,
-        library::Message::FilterSelected(LibraryFilter::ContinueReading),
+        "▷",
+        Some(counts.continuing),
+        library_active && selected == LibraryFilter::ContinueReading,
+        compact,
+        SidebarAction::SelectFilter(LibraryFilter::ContinueReading),
     ));
-    nav = nav.push(common::nav_item(
+    nav = nav.push(nav_button(
         "Unread",
-        Some(data.unread),
-        *selected == LibraryFilter::Unread,
-        library::Message::FilterSelected(LibraryFilter::Unread),
+        "○",
+        Some(counts.unread),
+        library_active && selected == LibraryFilter::Unread,
+        compact,
+        SidebarAction::SelectFilter(LibraryFilter::Unread),
     ));
-    nav = nav.push(common::nav_item(
+    nav = nav.push(nav_button(
         "Recently imported",
-        Some(data.recently_imported),
-        *selected == LibraryFilter::RecentlyImported,
-        library::Message::FilterSelected(LibraryFilter::RecentlyImported),
+        "↓",
+        Some(counts.recently_imported),
+        library_active && selected == LibraryFilter::RecentlyImported,
+        compact,
+        SidebarAction::SelectFilter(LibraryFilter::RecentlyImported),
     ));
-    nav = nav.push(common::nav_item(
+    nav = nav.push(nav_button(
         "Duplicates",
-        Some(data.duplicates),
-        *selected == LibraryFilter::Duplicates,
-        library::Message::FilterSelected(LibraryFilter::Duplicates),
+        "⧉",
+        Some(counts.duplicates),
+        library_active && selected == LibraryFilter::Duplicates,
+        compact,
+        SidebarAction::SelectFilter(LibraryFilter::Duplicates),
     ));
 
-    if !data.collections.is_empty() {
-        nav = nav.push(section("COLLECTIONS"));
-        for collection in data.collections {
-            let active = matches!(
-                selected,
-                LibraryFilter::Collection { id, .. } if *id == collection.id
-            );
-            nav = nav.push(common::nav_item(
-                if collection.name.is_empty() {
-                    "Untitled collection"
-                } else {
-                    collection.name.as_str()
-                },
-                None,
-                active,
-                library::Message::FilterSelected(LibraryFilter::Collection {
-                    id: collection.id.clone(),
-                    name: collection.name.clone(),
-                }),
-            ));
-        }
+    nav = nav.push(section("COLLECTIONS", compact));
+    for collection in &snapshot.collections {
+        let active = library_active
+            && matches!(&selected, LibraryFilter::Collection { id, .. } if id == &collection.id);
+        let name = if collection.name.is_empty() {
+            "Untitled collection".to_string()
+        } else {
+            collection.name.clone()
+        };
+        let count = counts.collections.get(&collection.id).copied();
+        let action = SidebarAction::SelectFilter(LibraryFilter::Collection {
+            id: collection.id.clone(),
+            name: collection.name.clone(),
+        });
+        nav = nav.push(if compact {
+            common::icon_button(&name, "◫", typography::BODY, None, action)
+        } else {
+            common::nav_item_with_icon(name, Some("◫"), count, active, action).into()
+        });
+    }
+    if !compact {
+        nav = nav.push(
+            common::subtle_button("+ New collection").on_press(SidebarAction::CreateCollection),
+        );
     }
 
-    if !data.tags.is_empty() {
-        nav = nav.push(section("TAGS"));
-        for tag in data.tags {
-            let active = matches!(
-                selected,
-                LibraryFilter::Tag { id, .. } if *id == tag.id
-            );
-            nav = nav.push(common::nav_item(
-                tag.name.as_str(),
-                None,
-                active,
-                library::Message::FilterSelected(LibraryFilter::Tag {
-                    id: tag.id.clone(),
-                    name: tag.name.clone(),
-                }),
-            ));
-        }
+    nav = nav.push(section("TAGS", compact));
+    for tag in &snapshot.tags {
+        let active =
+            library_active && matches!(&selected, LibraryFilter::Tag { id, .. } if id == &tag.id);
+        let action = SidebarAction::SelectFilter(LibraryFilter::Tag {
+            id: tag.id.clone(),
+            name: tag.name.clone(),
+        });
+        nav = nav.push(if compact {
+            common::icon_button(&tag.name, "#", typography::BODY, None, action)
+        } else {
+            common::nav_item_with_icon(tag.name.clone(), Some("#"), None, active, action).into()
+        });
+    }
+    if !compact {
+        nav = nav.push(common::subtle_button("+ New tag").on_press(SidebarAction::CreateTag));
     }
 
-    if !data.saved_searches.is_empty() {
-        nav = nav.push(section("SAVED SEARCHES"));
-        for saved in data.saved_searches {
+    if !snapshot.saved_searches.is_empty() && !compact {
+        nav = nav.push(section("SAVED SEARCHES", false));
+        for saved in &snapshot.saved_searches {
             nav = nav.push(
-                iced::widget::row![
-                    common::nav_item(
-                        saved.name.as_str(),
+                row![
+                    common::nav_item_with_icon(
+                        saved.name.clone(),
+                        Some("⌕"),
                         None,
                         false,
-                        library::Message::RunSavedSearch(saved.query.clone()),
+                        SidebarAction::RunSavedSearch(saved.query.clone()),
                     ),
-                    common::subtle_button("×")
-                        .on_press(library::Message::RemoveSavedSearch(saved.query.clone())),
+                    common::icon_button(
+                        "Remove saved search",
+                        "×",
+                        14.0,
+                        None,
+                        SidebarAction::RemoveSavedSearch(saved.query.clone()),
+                    ),
                 ]
-                .spacing(4)
+                .spacing(2)
                 .align_y(iced::Alignment::Center),
             );
         }
     }
 
     nav = nav.push(Space::new().height(Length::Fill));
-    nav = nav.push(section("ACTIONS"));
-    nav = nav.push(common::nav_item(
+    nav = nav.push(section("ACTIONS", compact));
+    nav = nav.push(nav_button(
         "Import documents",
+        "+",
         None,
         false,
-        library::Message::Import,
+        compact,
+        SidebarAction::Import,
     ));
-    nav = nav.push(common::nav_item(
-        "Export backup",
+    nav = nav.push(nav_button(
+        "Backup and restore",
+        "⇄",
         None,
-        false,
-        library::Message::NavigateToExport,
+        active_screen == ShellScreen::Export,
+        compact,
+        SidebarAction::BackupAndRestore,
     ));
-    nav = nav.push(common::nav_item(
+    nav = nav.push(nav_button(
         "Export documents",
+        "⇩",
         None,
-        false,
-        library::Message::NavigateToExportDocs,
+        active_screen == ShellScreen::ExportDocs,
+        compact,
+        SidebarAction::ExportDocuments,
     ));
-    nav = nav.push(common::nav_item(
+    nav = nav.push(nav_button(
         "Settings",
+        "⚙",
         None,
-        false,
-        library::Message::NavigateToSettings,
+        active_screen == ShellScreen::Settings,
+        compact,
+        SidebarAction::Settings,
     ));
 
-    let footer = column![container(text("LibreCrate").size(11)).padding(Padding::new(10.0)),];
+    let mut footer = column![].spacing(spacing::XS);
+    if compact {
+        footer = footer.push(
+            row![
+                common::icon_button("Lock vault", "⧉", 15.0, None, SidebarAction::LockNow),
+                common::icon_button(
+                    "Expand sidebar",
+                    "»",
+                    15.0,
+                    None,
+                    SidebarAction::ToggleCompact,
+                ),
+            ]
+            .spacing(spacing::XXS),
+        );
+    } else {
+        let vault_display = if vault_name.is_empty() {
+            "Vault".to_string()
+        } else {
+            vault_name.to_string()
+        };
+        footer = footer.push(rule::horizontal(1.0).style(|theme| {
+            let t = tokens(theme);
+            rule::Style {
+                color: t.border,
+                radius: 0.0.into(),
+                fill_mode: rule::FillMode::Full,
+                snap: false,
+            }
+        }));
+        footer = footer.push(
+            column![
+                text(vault_display).size(typography::SECONDARY),
+                common::muted(security_status.clone()).size(typography::META),
+            ]
+            .padding(Padding::new(0.0).horizontal(spacing::XS)),
+        );
+        footer = footer.push(
+            row![
+                common::subtle_button("Lock").on_press(SidebarAction::LockNow),
+                button(text("‹").size(14))
+                    .on_press(SidebarAction::ToggleCompact)
+                    .padding(Padding::new(6.0).horizontal(spacing::SM))
+                    .style(common::borderless_button_style),
+            ]
+            .spacing(spacing::XXS),
+        );
+    }
 
-    container(column![scrollable(nav).height(Length::Fill), footer].height(Length::Fill))
-        .width(Length::Fixed(210.0))
-        .height(Length::Fill)
-        .style(common::sidebar_style())
-        .into()
+    let sidebar_width = if compact { 64.0 } else { 220.0 };
+    container(
+        column![scrollable(nav).height(Length::Fill), footer]
+            .height(Length::Fill)
+            .padding(Padding::new(spacing::XS).bottom(spacing::SM)),
+    )
+    .width(Length::Fixed(sidebar_width))
+    .height(Length::Fill)
+    .style(common::sidebar_style())
+    .into()
 }

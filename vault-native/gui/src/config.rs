@@ -72,6 +72,29 @@ impl SecuritySettings {
     }
 }
 
+/// Preferred library layout, persisted in `config.toml`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryViewMode {
+    #[default]
+    Grid,
+    List,
+}
+
+/// Preferred library sort order, persisted in `config.toml`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LibrarySort {
+    #[default]
+    RecentlyOpened,
+    RecentlyAdded,
+    TitleAsc,
+    TitleDesc,
+    Author,
+    FileType,
+    ReadingProgress,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub vault_dir: Option<PathBuf>,
@@ -89,6 +112,18 @@ pub struct Config {
     /// Automatic vault locking settings.
     #[serde(default)]
     pub security: SecuritySettings,
+    /// Preferred library layout.
+    #[serde(default)]
+    pub library_view_mode: LibraryViewMode,
+    /// Preferred library sort order.
+    #[serde(default)]
+    pub library_sort: LibrarySort,
+    /// Compact sidebar mode (also selected automatically on narrow windows).
+    #[serde(default)]
+    pub sidebar_compact: bool,
+    /// Whether the details panel is expanded when a document is selected.
+    #[serde(default)]
+    pub details_panel_open: bool,
 }
 
 /// A named library search persisted in `config.toml`.
@@ -114,6 +149,10 @@ impl Default for Config {
             viewer_zoom: default_viewer_zoom(),
             saved_searches: Vec::new(),
             security: SecuritySettings::default(),
+            library_view_mode: LibraryViewMode::default(),
+            library_sort: LibrarySort::default(),
+            sidebar_compact: false,
+            details_panel_open: false,
         }
     }
 }
@@ -146,6 +185,13 @@ impl Config {
         Ok(())
     }
 
+    /// Persist only the UI preference subset, ignoring failures (e.g. read-only config dir).
+    pub fn save_preferences_quietly(&self) {
+        if let Err(error) = self.save() {
+            tracing::warn!("Could not persist preferences: {error}");
+        }
+    }
+
     pub fn vault_data_dir() -> PathBuf {
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
@@ -175,5 +221,26 @@ sort_desc = true
         assert_eq!(config.theme, "dark");
         assert!(config.security.auto_lock_enabled);
         assert_eq!(config.security.timeout_minutes, Some(15));
+        assert_eq!(config.library_view_mode, LibraryViewMode::Grid);
+        assert_eq!(config.library_sort, LibrarySort::RecentlyOpened);
+        assert!(!config.sidebar_compact);
+        assert!(!config.details_panel_open);
+    }
+
+    #[test]
+    fn ui_preferences_roundtrip() {
+        let config = Config {
+            library_view_mode: LibraryViewMode::List,
+            library_sort: LibrarySort::Author,
+            sidebar_compact: true,
+            details_panel_open: true,
+            ..Default::default()
+        };
+        let encoded = toml::to_string(&config).unwrap();
+        let decoded: Config = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded.library_view_mode, LibraryViewMode::List);
+        assert_eq!(decoded.library_sort, LibrarySort::Author);
+        assert!(decoded.sidebar_compact);
+        assert!(decoded.details_panel_open);
     }
 }

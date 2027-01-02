@@ -9,10 +9,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::Navigation;
-use crate::config::SavedSearch;
+use crate::config::{LibrarySort, LibraryViewMode, SavedSearch};
 use crate::theme::tokens;
 use crate::vault::Vault;
-use crate::widgets::{common, document_card, sidebar};
+use crate::widgets::{app_shell, common, document_card, sidebar};
+#[allow(unused_imports)]
+use sidebar::SidebarAction;
 use vault_native::db::fts::DocumentSearchHit;
 use vault_native::db::queries::{CollectionRow, DocumentRow, TagRow};
 
@@ -76,31 +78,74 @@ impl LibraryFilter {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortOption {
+    RecentlyAdded,
     RecentlyOpened,
     NameAsc,
     NameDesc,
-    NewestFirst,
-    OldestFirst,
+    Author,
+    FileType,
+    ReadingProgress,
 }
 
 impl SortOption {
     const ALL: &'static [SortOption] = &[
+        SortOption::RecentlyAdded,
         SortOption::RecentlyOpened,
         SortOption::NameAsc,
         SortOption::NameDesc,
-        SortOption::NewestFirst,
-        SortOption::OldestFirst,
+        SortOption::Author,
+        SortOption::FileType,
+        SortOption::ReadingProgress,
     ];
+
+    pub fn from_config(sort: LibrarySort) -> Self {
+        match sort {
+            LibrarySort::RecentlyAdded => Self::RecentlyAdded,
+            LibrarySort::RecentlyOpened => Self::RecentlyOpened,
+            LibrarySort::TitleAsc => Self::NameAsc,
+            LibrarySort::TitleDesc => Self::NameDesc,
+            LibrarySort::Author => Self::Author,
+            LibrarySort::FileType => Self::FileType,
+            LibrarySort::ReadingProgress => Self::ReadingProgress,
+        }
+    }
+
+    pub fn to_config(self) -> LibrarySort {
+        match self {
+            Self::RecentlyAdded => LibrarySort::RecentlyAdded,
+            Self::RecentlyOpened => LibrarySort::RecentlyOpened,
+            Self::NameAsc => LibrarySort::TitleAsc,
+            Self::NameDesc => LibrarySort::TitleDesc,
+            Self::Author => LibrarySort::Author,
+            Self::FileType => LibrarySort::FileType,
+            Self::ReadingProgress => LibrarySort::ReadingProgress,
+        }
+    }
+
+    /// Short label used by sortable list-view column headers.
+    #[allow(dead_code)] // Consumed by the list view in P1b.
+    pub fn column_label(self) -> &'static str {
+        match self {
+            Self::RecentlyAdded => "Date added",
+            Self::RecentlyOpened => "Recently opened",
+            Self::NameAsc | Self::NameDesc => "Name",
+            Self::Author => "Author",
+            Self::FileType => "Type",
+            Self::ReadingProgress => "Progress",
+        }
+    }
 }
 
 impl std::fmt::Display for SortOption {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SortOption::RecentlyOpened => write!(f, "Recently Opened"),
-            SortOption::NameAsc => write!(f, "Name A-Z"),
-            SortOption::NameDesc => write!(f, "Name Z-A"),
-            SortOption::NewestFirst => write!(f, "Newest First"),
-            SortOption::OldestFirst => write!(f, "Oldest First"),
+            SortOption::RecentlyAdded => write!(f, "Recently added"),
+            SortOption::RecentlyOpened => write!(f, "Recently opened"),
+            SortOption::NameAsc => write!(f, "Title (A–Z)"),
+            SortOption::NameDesc => write!(f, "Title (Z–A)"),
+            SortOption::Author => write!(f, "Author"),
+            SortOption::FileType => write!(f, "File type"),
+            SortOption::ReadingProgress => write!(f, "Reading progress"),
         }
     }
 }
@@ -232,6 +277,7 @@ pub enum Message {
     RemoveSavedSearch(String),
     SortChanged(SortOption),
     FilterChanged(TypeFilter),
+    ClearFilters,
     FilterSelected(LibraryFilter),
     ViewModeChanged(ViewMode),
     ToggleSelectionMode,
@@ -261,9 +307,13 @@ pub enum Message {
     HideDocumentInfo,
     RenameNameChanged(String),
     RenameDocument(String, String),
+    ToggleDetailsPanel,
     ConfirmRename(String),
+    #[allow(dead_code)]
     NavigateToSettings,
+    #[allow(dead_code)]
     NavigateToExport,
+    #[allow(dead_code)]
     NavigateToExportDocs,
     Import,
     Imported(Result<usize, String>),
@@ -301,6 +351,8 @@ pub struct State {
     pub pending_delete_id: Option<String>,
     pub info_doc_id: Option<String>,
     pub rename_name: String,
+    /// Whether the contextual details panel is expanded.
+    pub details_panel_open: bool,
 }
 
 impl State {
@@ -313,10 +365,11 @@ impl State {
             loading: true,
             error: None,
             thumbnails: HashMap::new(),
-            sort_option: SortOption::RecentlyOpened,
+            sort_option: SortOption::RecentlyAdded,
             type_filter: TypeFilter::All,
             filter: LibraryFilter::All,
             view_mode: ViewMode::Grid,
+            details_panel_open: false,
             selection_mode: false,
             selected: HashSet::new(),
             context_menu_id: None,
@@ -353,6 +406,22 @@ impl State {
     /// Seed the persisted saved searches after construction.
     pub fn set_saved_searches(&mut self, saved: Vec<SavedSearch>) {
         self.saved_searches = saved;
+    }
+
+    /// Seed persisted UI preferences after construction.
+    pub fn set_preferences(
+        &mut self,
+        view_mode: LibraryViewMode,
+        sort: LibrarySort,
+        details_panel_open: bool,
+    ) {
+        self.view_mode = match view_mode {
+            LibraryViewMode::Grid => ViewMode::Grid,
+            LibraryViewMode::List => ViewMode::List,
+        };
+        self.sort_option = SortOption::from_config(sort);
+        self.details_panel_open = details_panel_open;
+        Self::sorted_documents(&mut self.documents, self.sort_option);
     }
 
     fn reload_taxonomy(&self) -> Task<crate::app::Message> {
@@ -430,6 +499,7 @@ impl State {
 
     fn sorted_documents(docs: &mut [DocumentRow], sort: SortOption) {
         match sort {
+            SortOption::RecentlyAdded => docs.sort_by_key(|a| std::cmp::Reverse(a.imported_at)),
             SortOption::RecentlyOpened => {
                 docs.sort_by_key(|a| std::cmp::Reverse(a.last_opened_at));
             }
@@ -439,8 +509,15 @@ impl State {
             SortOption::NameDesc => {
                 docs.sort_by_key(|a| std::cmp::Reverse(a.title.to_lowercase()));
             }
-            SortOption::NewestFirst => docs.sort_by_key(|a| std::cmp::Reverse(a.imported_at)),
-            SortOption::OldestFirst => docs.sort_by_key(|a| a.imported_at),
+            SortOption::Author => {
+                docs.sort_by_key(|a| (a.author.to_lowercase(), a.title.to_lowercase()))
+            }
+            SortOption::FileType => {
+                docs.sort_by_key(|a| (a.mime_type.to_lowercase(), a.title.to_lowercase()))
+            }
+            SortOption::ReadingProgress => {
+                docs.sort_by(|a, b| reading_ratio(b).total_cmp(&reading_ratio(a)));
+            }
         }
     }
 
@@ -677,6 +754,18 @@ impl State {
             }
             Message::FilterChanged(filter) => {
                 self.type_filter = filter;
+                Task::none()
+            }
+            Message::ClearFilters => {
+                self.type_filter = TypeFilter::All;
+                self.filter = LibraryFilter::All;
+                self.tag_document_ids = None;
+                self.search_query.clear();
+                self.search_results = None;
+                Task::none()
+            }
+            Message::ToggleDetailsPanel => {
+                self.details_panel_open = !self.details_panel_open;
                 Task::none()
             }
             Message::ToggleFavorite(id) => {
@@ -989,7 +1078,9 @@ impl State {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    /// Main library workspace (header, controls, document area, dialogs).
+    /// Rendered inside the shared app shell by `view()` or `app::view()`.
+    pub fn view_content(&self) -> Element<'_, Message> {
         let sort_picker = pick_list(
             SortOption::ALL,
             Some(self.sort_option),
@@ -1016,23 +1107,28 @@ impl State {
                 n => format!("{n} documents"),
             }
         );
-        let title_bar = common::navbar("LibreCrate", Some(subtitle), None);
+        let title_bar = common::page_header(
+            "Library",
+            Some(subtitle),
+            vec![common::primary_button("+ Import", Message::Import).into()],
+        );
 
         let search_field: Element<'_, Message> = {
-            let input = text_input("Search documents...", &self.search_query)
+            let input = text_input("Search your library...", &self.search_query)
                 .id(iced::widget::Id::new(SEARCH_INPUT_ID))
                 .on_input(Message::SearchChanged)
                 .on_submit(Message::Search)
                 .padding(iced::Padding {
-                    top: 5.0,
+                    top: 8.0,
                     right: if self.search_query.is_empty() {
-                        10.0
+                        12.0
                     } else {
                         34.0
                     },
-                    bottom: 5.0,
-                    left: 10.0,
+                    bottom: 8.0,
+                    left: 12.0,
                 })
+                .style(common::text_input_style)
                 .width(Length::Fill);
             if self.search_query.is_empty() {
                 input.into()
@@ -1040,7 +1136,7 @@ impl State {
                 let clear = container(
                     button(text("×").size(14))
                         .padding(iced::Padding::new(2.0).horizontal(8.0))
-                        .style(common::subtle_button_style)
+                        .style(common::borderless_button_style)
                         .on_press(Message::ClearSearch),
                 )
                 .width(Length::Fill)
@@ -1079,9 +1175,19 @@ impl State {
                     self.view_mode == ViewMode::List,
                     Message::ViewModeChanged(ViewMode::List)
                 ),
-                common::subtle_button("+ Import").on_press(Message::Import),
+                common::icon_button(
+                    if self.details_panel_open {
+                        "Hide details panel"
+                    } else {
+                        "Show details panel"
+                    },
+                    "i",
+                    15.0,
+                    None,
+                    Message::ToggleDetailsPanel,
+                ),
             ]
-            .spacing(10)
+            .spacing(crate::theme::spacing::SM)
             .padding(iced::Padding::new(8.0).left(16.0).right(16.0))
             .align_y(iced::Alignment::Center),
         );
@@ -1095,16 +1201,58 @@ impl State {
                 row![].into()
             };
 
+        // Compact filter controls plus individually removable active filter chips.
+        let mut active_filters = Row::new().spacing(crate::theme::spacing::XS);
+        let has_active_filters = self.type_filter != TypeFilter::All
+            || self.filter != LibraryFilter::All
+            || self.tag_document_ids.is_some()
+            || !self.search_query.trim().is_empty();
+        if self.type_filter != TypeFilter::All {
+            active_filters = active_filters.push(common::chip(
+                format!("Type: {} ×", self.type_filter),
+                true,
+                Message::FilterChanged(TypeFilter::All),
+            ));
+        }
+        if self.filter != LibraryFilter::All {
+            active_filters = active_filters.push(common::chip(
+                format!("{} ×", self.filter.title()),
+                true,
+                Message::FilterSelected(LibraryFilter::All),
+            ));
+        }
+        if self.tag_document_ids.is_some() {
+            active_filters = active_filters.push(common::chip(
+                "Tag filter ×",
+                true,
+                Message::FilterSelected(LibraryFilter::All),
+            ));
+        }
+        if !self.search_query.trim().is_empty() {
+            active_filters = active_filters.push(common::chip(
+                format!("Search: {} ×", self.search_query.trim()),
+                true,
+                Message::ClearSearch,
+            ));
+        }
+        if has_active_filters {
+            active_filters = active_filters
+                .push(common::subtle_button("Clear filters").on_press(Message::ClearFilters));
+        }
+
+        let mut filter_elements = row![
+            sort_picker,
+            cleanup,
+            text("").width(Length::Fill),
+            filter_row,
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+        if has_active_filters {
+            filter_elements = filter_elements.push(active_filters);
+        }
         let filter_bar = common::elevated_bar(
-            row![
-                sort_picker,
-                cleanup,
-                text("").width(Length::Fill),
-                filter_row
-            ]
-            .spacing(10)
-            .padding(iced::Padding::new(8.0).left(16.0).right(16.0))
-            .align_y(iced::Alignment::Center),
+            filter_elements.padding(iced::Padding::new(8.0).left(16.0).right(16.0)),
         );
 
         let body: Element<'_, Message> = if self.loading {
@@ -1212,38 +1360,6 @@ impl State {
             }
         };
 
-        let sidebar = sidebar::view(sidebar::SidebarData {
-            selected: &self.filter,
-            collections: &self.collections,
-            tags: &self.tags,
-            saved_searches: &self.saved_searches,
-            total: self.documents.len(),
-            favorites: self.documents.iter().filter(|d| d.is_favorite).count(),
-            recent: self
-                .documents
-                .iter()
-                .filter(|d| d.last_opened_at > 0)
-                .count(),
-            continuing: self.documents.iter().filter(|d| d.current_page > 0).count(),
-            unread: self
-                .documents
-                .iter()
-                .filter(|d| d.last_opened_at == 0)
-                .count(),
-            recently_imported: self
-                .documents
-                .iter()
-                .filter(|d| {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs() as i64;
-                    now - d.imported_at < 7 * 24 * 3600
-                })
-                .count(),
-            duplicates: duplicate_ids(&self.documents).len(),
-        });
-
         let collection_options: Vec<CollectionOption> = self
             .collections
             .iter()
@@ -1301,20 +1417,23 @@ impl State {
             .width(Length::Fill)
             .height(Length::Fill);
 
-        let mut main_row = row![sidebar, content_area].height(Length::Fill);
-        if let Some(ref doc_id) = self.info_doc_id {
+        let details_doc_id = self.info_doc_id.as_ref().or_else(|| {
+            if self.details_panel_open {
+                self.selected.iter().next()
+            } else {
+                None
+            }
+        });
+        let mut main_row = row![content_area].height(Length::Fill);
+        if let Some(doc_id) = details_doc_id {
             if let Some(doc) = self.documents.iter().find(|d| d.id == *doc_id) {
                 main_row = main_row.push(self.info_panel(doc));
             }
         }
 
-        let page = container(column![title_bar, main_row])
+        let page = column![title_bar, main_row]
             .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|theme| container::Style {
-                background: Some(iced::Background::Color(tokens(theme).background)),
-                ..Default::default()
-            });
+            .height(Length::Fill);
 
         let mut layers: Vec<Element<'_, Message>> = vec![page.into()];
 
@@ -1346,6 +1465,22 @@ impl State {
                 .height(Length::Fill)
                 .into()
         }
+    }
+
+    /// Full library screen including the shared application sidebar.
+    /// Used by standalone previews/tests; `app::view` composes the same shell.
+    #[allow(dead_code)]
+    pub fn view(&self) -> Element<'_, Message> {
+        let snapshot = sidebar::SidebarSnapshot::from_library(self);
+        let sidebar_view = sidebar::view(
+            &snapshot,
+            &self.filter,
+            sidebar::ShellScreen::Library,
+            false,
+            "",
+            "",
+        );
+        app_shell::view(sidebar_view, None, self.view_content(), map_sidebar_action)
     }
 
     fn context_menu<'a>(&self, doc: &'a DocumentRow) -> Element<'a, Message> {
@@ -1617,6 +1752,29 @@ impl State {
             })
             .into()
     }
+}
+
+/// Map shell sidebar actions to library screen messages (for standalone views).
+#[allow(dead_code)]
+fn map_sidebar_action(action: SidebarAction) -> Message {
+    match action {
+        SidebarAction::SelectFilter(filter) => Message::FilterSelected(filter),
+        SidebarAction::RunSavedSearch(query) => Message::RunSavedSearch(query),
+        SidebarAction::RemoveSavedSearch(query) => Message::RemoveSavedSearch(query),
+        SidebarAction::Import => Message::Import,
+        SidebarAction::BackupAndRestore => Message::NavigateToExport,
+        SidebarAction::ExportDocuments => Message::NavigateToExportDocs,
+        SidebarAction::Settings => Message::NavigateToSettings,
+        _ => Message::Noop,
+    }
+}
+
+/// Reading progress ratio (0.0 when page count is unknown).
+fn reading_ratio(doc: &DocumentRow) -> f32 {
+    if doc.page_count <= 0 || doc.current_page <= 0 {
+        return 0.0;
+    }
+    (doc.current_page as f32 / doc.page_count as f32).clamp(0.0, 1.0)
 }
 
 /// Ids of documents whose content hash appears more than once.
