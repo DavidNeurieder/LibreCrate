@@ -48,12 +48,20 @@ class UnlockViewModel @JvmOverloads constructor(
             withContext(Dispatchers.Main) {
                 if (verified == true) {
                     val vaultOpened = app.openVault()
-                    if (!vaultOpened) error = "Failed to open database"
-                    else onSuccess()
+                    if (!vaultOpened) {
+                        error = "Failed to open database"
+                        isLoading = false
+                    } else {
+                        // Keep loading state while navigation transition completes;
+                        // resetting it here makes the unlock form flash briefly.
+                        onSuccess()
+                    }
                 } else if (verified == false) {
                     error = "Wrong password"
+                    isLoading = false
+                } else {
+                    isLoading = false
                 }
-                isLoading = false
             }
         }
     }
