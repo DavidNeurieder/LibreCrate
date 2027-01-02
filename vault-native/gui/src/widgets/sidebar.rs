@@ -84,7 +84,6 @@ impl SidebarSnapshot {
 }
 
 /// App-level navigation and organization actions emitted by the shell sidebar.
-#[allow(dead_code)] // Collection/tag management actions land in P2a.
 #[derive(Debug, Clone)]
 pub enum SidebarAction {
     SelectFilter(LibraryFilter),
@@ -97,11 +96,11 @@ pub enum SidebarAction {
     LockNow,
     ToggleCompact,
     CreateCollection,
-    RenameCollection(String, String),
-    DeleteCollection(String, String),
+    RenameCollection(String),
+    DeleteCollection(String),
     CreateTag,
-    RenameTag(String, String),
-    DeleteTag(String, String),
+    RenameTag(String),
+    DeleteTag(String),
 }
 
 /// Which screen the shell currently displays.
@@ -243,6 +242,21 @@ pub fn view(
         } else {
             common::nav_item_with_icon(name, Some("◫"), count, active, action).into()
         });
+        // Visible management actions (accessible labels/tooltips).
+        nav = nav.push(common::icon_button(
+            "Rename collection".to_string(),
+            "✎",
+            14.0,
+            None,
+            SidebarAction::RenameCollection(collection.id.clone()),
+        ));
+        nav = nav.push(common::icon_button(
+            "Delete collection".to_string(),
+            "✕",
+            14.0,
+            None,
+            SidebarAction::DeleteCollection(collection.id.clone()),
+        ));
     }
     if !compact {
         nav = nav.push(
@@ -263,6 +277,20 @@ pub fn view(
         } else {
             common::nav_item_with_icon(tag.name.clone(), Some("#"), None, active, action).into()
         });
+        nav = nav.push(common::icon_button(
+            "Rename tag".to_string(),
+            "✎",
+            14.0,
+            None,
+            SidebarAction::RenameTag(tag.id.clone()),
+        ));
+        nav = nav.push(common::icon_button(
+            "Delete tag".to_string(),
+            "✕",
+            14.0,
+            None,
+            SidebarAction::DeleteTag(tag.id.clone()),
+        ));
     }
     if !compact {
         nav = nav.push(common::subtle_button("+ New tag").on_press(SidebarAction::CreateTag));

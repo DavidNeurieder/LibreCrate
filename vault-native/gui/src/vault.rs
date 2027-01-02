@@ -122,6 +122,61 @@ impl Vault {
         Ok(self.db.list_tags()?)
     }
 
+    /// Create a collection row (core `add_collection`).
+    pub fn create_collection(&self, col: &CollectionRow) -> Result<()> {
+        self.db.add_collection(col.clone())?;
+        Ok(())
+    }
+
+    /// Rename a collection, preserving its other fields.
+    pub fn rename_collection(&self, id: &str, name: &str) -> Result<bool> {
+        if let Some(col) = self.db.get_collection(id.to_string())? {
+            self.db
+                .update_collection(
+                    id.to_string(),
+                    name.to_string(),
+                    col.icon,
+                    col.sort_order,
+                    col.parent_id.clone(),
+                )
+                .map(|_| true)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Delete a collection row.
+    pub fn delete_collection(&self, id: &str) -> Result<bool> {
+        let deleted = self.db.delete_collection(id.to_string())?;
+        Ok(deleted)
+    }
+
+    /// Create a tag row (core `add_tag`).
+    pub fn create_tag(&self, tag: &TagRow) -> Result<()> {
+        self.db.add_tag(tag.clone())?;
+        Ok(())
+    }
+
+    /// Rename a tag, preserving its color.
+    pub fn rename_tag(&self, id: &str, name: &str) -> Result<bool> {
+        let tags = self.db.list_tags()?;
+        if let Some(tag) = tags.into_iter().find(|t| t.id == id) {
+            self.db
+                .update_tag(id.to_string(), name.to_string(), tag.color)
+                .map(|_| true)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Delete a tag row (links are removed by the core).
+    pub fn delete_tag(&self, id: &str) -> Result<bool> {
+        let deleted = self.db.delete_tag(id.to_string())?;
+        Ok(deleted)
+    }
+
     /// Set a document's favorite flag.
     pub fn set_favorite(&self, id: &str, favorite: bool) -> Result<()> {
         if let Some(doc) = self.db.get_document(id.to_string())? {

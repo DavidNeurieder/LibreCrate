@@ -286,6 +286,22 @@ pub enum ContextAction {
     Delete,
 }
 
+/// A collection/tag name dialog: create a new entry or rename an existing one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameEdit {
+    NewCollection,
+    NewTag,
+    RenameCollection(String),
+    RenameTag(String),
+}
+
+/// A pending destructive delete confirmation for a collection or tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteTarget {
+    Collection(String),
+    Tag(String),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     SearchChanged(String),
@@ -343,6 +359,13 @@ pub enum Message {
     OpenSearchMatch(String, usize),
     DropResult(Result<ImportReport, String>),
     DismissImportStatus,
+    StartNameEdit(NameEdit),
+    NameEditChanged(String),
+    ConfirmNameEdit,
+    CancelNameEdit,
+    StartDeleteTarget(DeleteTarget),
+    ConfirmDeleteTarget,
+    CancelDeleteTarget,
     ThumbnailLoaded(String, image::Handle),
     Noop,
 }
@@ -381,6 +404,12 @@ pub struct State {
     pub import_status: Option<ImportStatus>,
     /// Whether files are currently being dragged over the window.
     pub drag_hovering: bool,
+    /// Pending collection/tag name dialog (create or rename).
+    pub name_edit: Option<NameEdit>,
+    /// Current text of the pending name dialog.
+    pub name_edit_text: String,
+    /// Pending destructive delete confirmation (collection/tag).
+    pub delete_target: Option<DeleteTarget>,
 }
 
 impl State {
@@ -401,6 +430,9 @@ impl State {
             window_width: 1200.0,
             import_status: None,
             drag_hovering: false,
+            name_edit: None,
+            name_edit_text: String::new(),
+            delete_target: None,
             selection_mode: false,
             selected: HashSet::new(),
             context_menu_id: None,
@@ -916,6 +948,152 @@ impl State {
             Message::CancelDelete => {
                 self.pending_delete_id = None;
                 self.pending_delete_selected = false;
+                Task::none()
+            }
+            Message::StartNameEdit(edit) => {
+                match edit {
+                    NameEdit::NewCollection => {
+                        self.name_edit = Some(NameEdit::NewCollection);
+                        self.name_edit_text = "New collection".into();
+                    }
+                    NameEdit::NewTag => {
+                        self.name_edit = Some(NameEdit::NewTag);
+                        self.name_edit_text = "New tag".into();
+                    }
+                    NameEdit::RenameCollection(id) => {
+                        if let Some(col) = self.collections.iter().find(|c| c.id == id) {
+                            self.name_edit = Some(NameEdit::RenameCollection(id));
+                            self.name_edit_text = col.name.clone();
+                        }
+                    }
+                    NameEdit::RenameTag(id) => {
+                        if let Some(tag) = self.tags.iter().find(|t| t.id == id) {
+                            self.name_edit = Some(NameEdit::RenameTag(id));
+                            self.name_edit_text = tag.name.clone();
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::NameEditChanged(text) => {
+                self.name_edit_text = text;
+                Task::none()
+            }
+            Message::ConfirmNameEdit => {
+                let name = self.name_edit_text.trim().to_string();
+                if name.is_empty() {
+                    return Task::none();
+                }
+                let edit = self.name_edit.take();
+                match edit {
+                    Some(NameEdit::NewCollection) => {
+                        let sort_order = self
+                            .collections
+                            .iter()
+                            .map(|c| c.sort_order)
+                            .max()
+                            .unwrap_or(0)
+                            + 1;
+                        let col = CollectionRow {
+                            id: new_entity_id("collection"),
+                            name: name.clone(),
+                            icon: "▤".into(),
+                            sort_order,
+                            parent_id: None,
+                        };
+                        match self.vault.create_collection(&col) {
+                            Ok(()) => return self.reload_taxonomy(),
+                            Err(e) => {
+                                self.error = Some(e.to_string());
+                                return Task::none();
+                            }
+                        }
+                    }
+                    Some(NameEdit::NewTag) => {
+                        let tag = TagRow {
+                            id: new_entity_id("tag"),
+                            name,
+                            color: 0,
+                        };
+                        match self.vault.create_tag(&tag) {
+                            Ok(()) => return self.reload_taxonomy(),
+                            Err(e) => {
+                                self.error = Some(e.to_string());
+                                return Task::none();
+                            }
+                        }
+                    }
+                    Some(NameEdit::RenameCollection(id)) => {
+                        match self.vault.rename_collection(&id, &name) {
+                            Ok(true) => return self.reload_taxonomy(),
+                            Ok(false) => {}
+                            Err(e) => {
+                                self.error = Some(e.to_string());
+                                return Task::none();
+                            }
+                        }
+                    }
+                    Some(NameEdit::RenameTag(id)) => match self.vault.rename_tag(&id, &name) {
+                        Ok(true) => return self.reload_taxonomy(),
+                        Ok(false) => {}
+                        Err(e) => {
+                            self.error = Some(e.to_string());
+                            return Task::none();
+                        }
+                    },
+                    None => {}
+                }
+                Task::none()
+            }
+            Message::CancelNameEdit => {
+                self.name_edit = None;
+                self.name_edit_text.clear();
+                Task::none()
+            }
+            Message::StartDeleteTarget(target) => {
+                self.delete_target = Some(target);
+                Task::none()
+            }
+            Message::ConfirmDeleteTarget => {
+                let target = self.delete_target.take();
+                match target {
+                    Some(DeleteTarget::Collection(id)) => {
+                        // Detach documents that reference the collection first.
+                        for doc in &self.documents {
+                            if doc.collection_id.as_deref() == Some(id.as_str()) {
+                                let _ = self.vault.set_collection(&doc.id, None);
+                            }
+                        }
+                        match self.vault.delete_collection(&id) {
+                            Ok(_) => {
+                                let filter_is_target = match &self.filter {
+                                    LibraryFilter::Collection { id: filter_id, .. } => {
+                                        *filter_id == id
+                                    }
+                                    _ => false,
+                                };
+                                if filter_is_target {
+                                    self.filter = LibraryFilter::All;
+                                }
+                                return Task::batch([self.reload(), self.reload_taxonomy()]);
+                            }
+                            Err(e) => {
+                                self.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                    Some(DeleteTarget::Tag(id)) => match self.vault.delete_tag(&id) {
+                        Ok(_) => return Task::batch([self.reload_taxonomy()]),
+                        Err(e) => {
+                            self.error = Some(e.to_string());
+                        }
+                    },
+                    None => {}
+                }
+                Task::none()
+            }
+            Message::CancelDeleteTarget => {
+                self.delete_target = None;
                 Task::none()
             }
             Message::ShowDocumentInfo(id) => {
@@ -1622,6 +1800,29 @@ impl State {
             );
         }
 
+        if let Some(ref edit) = self.name_edit {
+            layers.push(Self::name_edit_dialog(edit, &self.name_edit_text));
+        }
+        if let Some(ref target) = self.delete_target {
+            let (title, detail) = match target {
+                DeleteTarget::Collection(id) => {
+                    let col = self.collections.iter().find(|c| c.id == *id);
+                    (
+                        "Delete collection",
+                        col.map(|c| c.name.clone()).unwrap_or_default(),
+                    )
+                }
+                DeleteTarget::Tag(id) => {
+                    let tag = self.tags.iter().find(|t| t.id == *id);
+                    (
+                        "Delete tag",
+                        tag.map(|t| t.name.clone()).unwrap_or_default(),
+                    )
+                }
+            };
+            layers.push(Self::delete_target_dialog(title, &detail));
+        }
+
         if let Some(ref context_id) = self.context_menu_id {
             if let Some(doc) = self.documents.iter().find(|d| d.id == *context_id) {
                 layers.push(self.context_menu(doc));
@@ -1800,6 +2001,78 @@ impl State {
             })
             .into()
     }
+
+    fn name_edit_dialog(edit: &NameEdit, initial_name: &str) -> Element<'static, Message> {
+        let (title, confirm) = match edit {
+            NameEdit::NewCollection => ("New collection", "Create"),
+            NameEdit::NewTag => ("New tag", "Create"),
+            NameEdit::RenameCollection(_) => ("Rename collection", "Save"),
+            NameEdit::RenameTag(_) => ("Rename tag", "Save"),
+        };
+        let input = text_input("Name", initial_name)
+            .on_input(Message::NameEditChanged)
+            .on_submit(Message::ConfirmNameEdit)
+            .style(common::text_input_style);
+        let dialog = column![
+            text(title.to_string()).size(16),
+            row![text("Name").size(12), input,]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            row![
+                common::primary_button(confirm, Message::ConfirmNameEdit),
+                common::subtle_button("Cancel").on_press(Message::CancelNameEdit),
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(12)
+        .padding(20)
+        .width(Length::Fixed(380.0));
+
+        container(container(dialog).style(crate::widgets::common::card_style()))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(iced::Background::Color(tokens(theme).overlay)),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn delete_target_dialog(title: &str, detail: &str) -> Element<'static, Message> {
+        let dialog = column![
+            text(title.to_string()).size(16),
+            text(format!("Are you sure you want to delete \"{detail}\"?"))
+                .size(13)
+                .width(Length::Fixed(320.0)),
+            text("This action cannot be undone.")
+                .size(11)
+                .color(iced::Color::from_rgb(0.7, 0.5, 0.5)),
+            row![
+                crate::widgets::common::subtle_button("Cancel")
+                    .on_press(Message::CancelDeleteTarget),
+                crate::widgets::common::primary_button("Delete", Message::ConfirmDeleteTarget),
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(12)
+        .padding(20)
+        .width(Length::Fixed(380.0));
+
+        container(container(dialog).style(crate::widgets::common::card_style()))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(iced::Background::Color(tokens(theme).overlay)),
+                ..Default::default()
+            })
+            .into()
+    }
 }
 
 /// Map shell sidebar actions to library screen messages (for standalone views).
@@ -1813,6 +2086,16 @@ fn map_sidebar_action(action: SidebarAction) -> Message {
         SidebarAction::BackupAndRestore => Message::NavigateToExport,
         SidebarAction::ExportDocuments => Message::NavigateToExportDocs,
         SidebarAction::Settings => Message::NavigateToSettings,
+        SidebarAction::CreateCollection => Message::StartNameEdit(NameEdit::NewCollection),
+        SidebarAction::RenameCollection(id) => {
+            Message::StartNameEdit(NameEdit::RenameCollection(id))
+        }
+        SidebarAction::DeleteCollection(id) => {
+            Message::StartDeleteTarget(DeleteTarget::Collection(id))
+        }
+        SidebarAction::CreateTag => Message::StartNameEdit(NameEdit::NewTag),
+        SidebarAction::RenameTag(id) => Message::StartNameEdit(NameEdit::RenameTag(id)),
+        SidebarAction::DeleteTag(id) => Message::StartDeleteTarget(DeleteTarget::Tag(id)),
         _ => Message::Noop,
     }
 }
@@ -1873,6 +2156,15 @@ pub fn collect_import_paths(path: PathBuf) -> Result<Vec<PathBuf>, String> {
     } else {
         Ok(vec![path])
     }
+}
+
+/// Generate a unique-enough entity id for new collections/tags.
+fn new_entity_id(prefix: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{prefix}-{}", nanos)
 }
 
 /// Ids of documents whose content hash appears more than once.

@@ -755,12 +755,42 @@ fn handle_sidebar(app: &mut App, action: sidebar::SidebarAction) -> Task<Message
             vault_native::security::idle_lock::IdleLockEvent::ManualLock,
         ),
         SidebarAction::ToggleCompact => update(app, Message::SidebarCompactToggled),
-        SidebarAction::CreateCollection
-        | SidebarAction::RenameCollection(_, _)
-        | SidebarAction::DeleteCollection(_, _)
-        | SidebarAction::CreateTag
-        | SidebarAction::RenameTag(_, _)
-        | SidebarAction::DeleteTag(_, _) => Task::none(),
+        SidebarAction::CreateCollection => update(
+            app,
+            Message::Library(screens::library::Message::StartNameEdit(
+                screens::library::NameEdit::NewCollection,
+            )),
+        ),
+        SidebarAction::RenameCollection(id) => update(
+            app,
+            Message::Library(screens::library::Message::StartNameEdit(
+                screens::library::NameEdit::RenameCollection(id),
+            )),
+        ),
+        SidebarAction::DeleteCollection(id) => update(
+            app,
+            Message::Library(screens::library::Message::StartDeleteTarget(
+                screens::library::DeleteTarget::Collection(id),
+            )),
+        ),
+        SidebarAction::CreateTag => update(
+            app,
+            Message::Library(screens::library::Message::StartNameEdit(
+                screens::library::NameEdit::NewTag,
+            )),
+        ),
+        SidebarAction::RenameTag(id) => update(
+            app,
+            Message::Library(screens::library::Message::StartNameEdit(
+                screens::library::NameEdit::RenameTag(id),
+            )),
+        ),
+        SidebarAction::DeleteTag(id) => update(
+            app,
+            Message::Library(screens::library::Message::StartDeleteTarget(
+                screens::library::DeleteTarget::Tag(id),
+            )),
+        ),
     }
 }
 

@@ -1,9 +1,9 @@
 use super::*;
-use crate::vault::tests::make_test_vault;
+use crate::vault::tests::{make_test_vault, make_test_vault_with_dir};
 #[test]
 fn test_search_changed() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     let _ = state.update(Message::SearchChanged("hello".into()));
     assert_eq!(state.search_query, "hello");
 }
@@ -35,7 +35,7 @@ fn test_open_navigation_routes_viewer_documents() {
 #[test]
 fn test_documents_loaded_success() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = true;
     let _ = state.update(Message::DocumentsLoaded(Ok(Vec::new())));
     assert!(!state.loading);
@@ -45,7 +45,7 @@ fn test_documents_loaded_success() {
 #[test]
 fn test_documents_loaded_error() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = true;
     let _ = state.update(Message::DocumentsLoaded(Err("fail".into())));
     assert!(!state.loading);
@@ -74,7 +74,7 @@ fn sample_doc(
 #[test]
 fn test_filter_selection_narrows_documents() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.documents = vec![
         sample_doc("plain", false, 0, 0, None),
         sample_doc("favorite", true, 10, 0, Some("col-1")),
@@ -108,7 +108,7 @@ fn test_filter_selection_narrows_documents() {
 #[test]
 fn test_filter_selection_tag_clears_cached_ids() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.tag_document_ids = Some(HashSet::from(["old".to_string()]));
     let _ = state.update(Message::FilterSelected(LibraryFilter::Tag {
         id: "tag-1".into(),
@@ -127,7 +127,7 @@ fn test_filter_selection_tag_clears_cached_ids() {
 #[test]
 fn test_tag_documents_loaded_sets_ids() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     let _ = state.update(Message::TagDocumentsLoaded(Ok(vec![sample_doc(
         "tagged", false, 0, 0, None,
     )])));
@@ -137,7 +137,7 @@ fn test_tag_documents_loaded_sets_ids() {
 #[test]
 fn test_collections_and_tags_loaded() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     let _ = state.update(Message::CollectionsLoaded(Ok(vec![CollectionRow {
         id: "c1".into(),
         name: "Work".into(),
@@ -157,7 +157,7 @@ fn test_collections_and_tags_loaded() {
 #[test]
 fn test_clear_search_resets_results() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.search_query = "rust".into();
     state.search_results = Some(Vec::new());
     let _ = state.update(Message::ClearSearch);
@@ -168,7 +168,7 @@ fn test_clear_search_resets_results() {
 #[test]
 fn test_selection_mode_toggle_and_selection() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     assert!(!state.selection_mode);
 
     let _ = state.update(Message::ToggleSelectionMode);
@@ -189,7 +189,7 @@ fn test_selection_mode_toggle_and_selection() {
 #[test]
 fn test_batch_favorite_updates_documents() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.documents = vec![
         sample_doc("a", false, 0, 0, None),
         sample_doc("b", false, 0, 0, None),
@@ -203,7 +203,7 @@ fn test_batch_favorite_updates_documents() {
 #[test]
 fn test_batch_assign_collection_updates_documents() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.documents = vec![sample_doc("a", false, 0, 0, None)];
     state.selected = HashSet::from(["a".to_string()]);
     let _ = state.update(Message::BatchAssignCollection(CollectionOption {
@@ -216,7 +216,7 @@ fn test_batch_assign_collection_updates_documents() {
 #[test]
 fn test_batch_delete_flow() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.documents = vec![
         sample_doc("a", false, 0, 0, None),
         sample_doc("b", false, 0, 0, None),
@@ -236,7 +236,7 @@ fn test_batch_delete_flow() {
 #[test]
 fn test_view_mode_changed() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     assert_eq!(state.view_mode, ViewMode::Grid);
     let _ = state.update(Message::ViewModeChanged(ViewMode::List));
     assert_eq!(state.view_mode, ViewMode::List);
@@ -245,7 +245,7 @@ fn test_view_mode_changed() {
 #[test]
 fn test_navigation_messages_no_panic() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     let _ = state.update(Message::NavigateToSettings);
     let _ = state.update(Message::NavigateToExport);
 }
@@ -260,7 +260,7 @@ fn test_view_loading() {
 #[test]
 fn test_view_empty_documents() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let _view = state.view();
 }
@@ -268,7 +268,7 @@ fn test_view_empty_documents() {
 #[test]
 fn test_view_with_error() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     state.error = Some("Database error".into());
     let _view = state.view();
@@ -277,7 +277,7 @@ fn test_view_with_error() {
 #[test]
 fn test_view_with_search_query() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     state.search_query = "test query".into();
     let _view = state.view();
@@ -294,7 +294,7 @@ fn test_ui_library_loading_shows_text() {
 #[test]
 fn test_ui_library_empty_shows_hint() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let mut ui = iced_test::simulator(state.view());
     assert!(ui.find("No documents").is_ok());
@@ -303,7 +303,7 @@ fn test_ui_library_empty_shows_hint() {
 #[test]
 fn test_ui_library_error_shown() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     state.error = Some("Database error".into());
     let mut ui = iced_test::simulator(state.view());
@@ -313,7 +313,7 @@ fn test_ui_library_error_shown() {
 #[test]
 fn test_ui_library_settings_button() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let mut ui = iced_test::simulator(state.view());
     ui.click("Settings").unwrap();
@@ -327,7 +327,7 @@ fn test_ui_library_settings_button() {
 #[test]
 fn test_imported_ok_triggers_reload() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let _ = state.update(Message::Imported(Ok(ImportReport {
         imported: 1,
@@ -343,7 +343,7 @@ fn test_imported_ok_triggers_reload() {
 #[test]
 fn test_imported_ok_zero_does_nothing() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let _ = state.update(Message::Imported(Ok(ImportReport::default())));
     assert!(!state.loading);
@@ -354,7 +354,7 @@ fn test_imported_ok_zero_does_nothing() {
 #[test]
 fn test_imported_error_sets_error() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let _ = state.update(Message::Imported(Err("import failed".into())));
     assert_eq!(state.error, Some("The file could not be imported.".into()));
@@ -364,7 +364,7 @@ fn test_imported_error_sets_error() {
 #[test]
 fn test_drop_result_ok_triggers_reload() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let _ = state.update(Message::DropResult(Ok(ImportReport {
         imported: 3,
@@ -376,7 +376,7 @@ fn test_drop_result_ok_triggers_reload() {
 #[test]
 fn test_drop_result_error_sets_state() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let _ = state.update(Message::DropResult(Err("drop failed".into())));
     assert_eq!(state.error, Some("The file could not be imported.".into()));
@@ -403,7 +403,7 @@ fn test_ui_library_header_subtitle() {
 #[test]
 fn test_ui_library_export_button() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     let mut ui = iced_test::simulator(state.view());
     ui.click("Backup and restore").unwrap();
@@ -428,7 +428,7 @@ fn test_ui_search_with_imported_documents() {
 
     let docs = vault.list_documents().unwrap();
 
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     state.documents = docs;
 
@@ -472,7 +472,7 @@ fn test_search_finds_documents_by_title_and_content() {
         )
         .unwrap();
 
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
 
     // Search by title
@@ -513,7 +513,7 @@ fn test_search_finds_documents_by_title_and_content() {
 #[test]
 fn test_duplicate_filter_groups_by_content_hash() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.documents = vec![
         DocumentRow {
             content_hash: Some("same".into()),
@@ -537,7 +537,7 @@ fn test_duplicate_filter_groups_by_content_hash() {
 #[test]
 fn test_context_menu_opens_and_action_closes() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.documents = vec![sample_doc("a", false, 0, 0, None)];
 
     let _ = state.update(Message::ContextMenu("a".into()));
@@ -550,7 +550,7 @@ fn test_context_menu_opens_and_action_closes() {
 #[test]
 fn test_delete_can_be_undone_before_commit() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.documents = vec![
         sample_doc("a", false, 0, 0, None),
         sample_doc("b", false, 0, 0, None),
@@ -574,7 +574,7 @@ fn test_delete_can_be_undone_before_commit() {
 #[test]
 fn test_escape_clears_state_progressively() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.search_query = "rust".into();
     state.search_results = Some(Vec::new());
 
@@ -596,7 +596,7 @@ fn test_escape_clears_state_progressively() {
 #[test]
 fn test_saved_search_add_run_remove() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
 
     let _ = state.update(Message::SaveSearch);
     assert!(state.saved_searches.is_empty(), "empty query is not saved");
@@ -618,7 +618,7 @@ fn test_saved_search_add_run_remove() {
 #[test]
 fn test_keep_newest_duplicates_stages_older_copies() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.documents = vec![
         DocumentRow {
             content_hash: Some("same".into()),
@@ -658,7 +658,7 @@ fn test_ui_sidebar_filters_emit_messages() {
         ("Duplicates", LibraryFilter::Duplicates),
     ] {
         let vault = make_test_vault();
-        let (mut state, _task) = State::new(vault);
+        let (mut state, _task) = State::new(vault.clone());
         state.loading = false;
         let mut ui = iced_test::simulator(state.view());
         ui.click(label).unwrap();
@@ -674,7 +674,7 @@ fn test_ui_sidebar_filters_emit_messages() {
 #[test]
 fn test_ui_view_mode_and_selection_toggle() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
 
     let mut ui = iced_test::simulator(state.view());
@@ -695,7 +695,7 @@ fn test_ui_view_mode_and_selection_toggle() {
 #[test]
 fn test_ui_batch_bar_emits_messages() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     state.documents = vec![sample_doc("a", false, 0, 0, None)];
     state.selected = HashSet::from(["a".to_string()]);
@@ -714,7 +714,7 @@ fn test_ui_batch_bar_emits_messages() {
 #[test]
 fn test_ui_undo_bar_emits_undo() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     state.last_deletion = Some(DeletionBatch {
         token: 1,
@@ -731,7 +731,7 @@ fn test_ui_undo_bar_emits_undo() {
 #[test]
 fn test_ui_save_search_button() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     state.search_query = "rust".into();
 
@@ -744,7 +744,7 @@ fn test_ui_save_search_button() {
 #[test]
 fn test_ui_card_click_opens_document() {
     let vault = make_test_vault();
-    let (mut state, _task) = State::new(vault);
+    let (mut state, _task) = State::new(vault.clone());
     state.loading = false;
     state.documents = vec![sample_doc("doc-1", false, 0, 0, None)];
 
@@ -800,4 +800,121 @@ fn test_sort_options_cover_spec_fields() {
     for sort in SortOption::ALL {
         assert_eq!(*sort, SortOption::from_config(sort.to_config()));
     }
+}
+
+#[test]
+fn test_start_name_edit_new_collection_opens_dialog() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault.clone());
+    let _ = state.update(Message::StartNameEdit(NameEdit::NewCollection));
+    assert!(matches!(state.name_edit, Some(NameEdit::NewCollection)));
+    assert_eq!(state.name_edit_text, "New collection");
+}
+
+#[test]
+fn test_start_name_edit_rename_collection_prefills_name() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let (mut state, _task) = State::new(vault.clone());
+    let col = CollectionRow {
+        id: "c1".into(),
+        name: "Work".into(),
+        icon: String::new(),
+        sort_order: 0,
+        parent_id: None,
+    };
+    vault.create_collection(&col).unwrap();
+    state.collections = vec![col];
+    let _ = state.update(Message::StartNameEdit(NameEdit::RenameCollection(
+        "c1".into(),
+    )));
+    assert!(matches!(
+        state.name_edit,
+        Some(NameEdit::RenameCollection(ref id)) if id == "c1"
+    ));
+    assert_eq!(state.name_edit_text, "Work");
+}
+
+#[test]
+fn test_confirm_name_edit_creates_collection_and_tag() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let (mut state, _task) = State::new(vault.clone());
+    let _ = state.update(Message::StartNameEdit(NameEdit::NewCollection));
+    state.name_edit_text = "Work".into();
+    let _ = state.update(Message::ConfirmNameEdit);
+    let collections = vault.list_collections().unwrap();
+    assert!(collections.iter().any(|c| c.name == "Work"));
+
+    let _ = state.update(Message::StartNameEdit(NameEdit::NewTag));
+    state.name_edit_text = "urgent".into();
+    let _ = state.update(Message::ConfirmNameEdit);
+    let tags = vault.list_tags().unwrap();
+    assert!(tags.iter().any(|t| t.name == "urgent"));
+}
+
+#[test]
+fn test_confirm_name_edit_rename_collection() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let (mut state, _task) = State::new(vault.clone());
+    let col = CollectionRow {
+        id: "c1".into(),
+        name: "Work".into(),
+        icon: String::new(),
+        sort_order: 0,
+        parent_id: None,
+    };
+    vault.create_collection(&col).unwrap();
+    state.collections = vec![col];
+    let _ = state.update(Message::StartNameEdit(NameEdit::RenameCollection(
+        "c1".into(),
+    )));
+    state.name_edit_text = "Projects".into();
+    let _ = state.update(Message::ConfirmNameEdit);
+    let collections = vault.list_collections().unwrap();
+    assert!(collections.iter().any(|c| c.name == "Projects"));
+}
+
+#[test]
+fn test_confirm_name_edit_with_empty_name_keeps_dialog_open() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let (mut state, _task) = State::new(vault.clone());
+    let _ = state.update(Message::StartNameEdit(NameEdit::NewTag));
+    state.name_edit_text = "   ".into();
+    let _ = state.update(Message::ConfirmNameEdit);
+    assert!(state.name_edit.is_some());
+    assert!(state.name_edit_text.trim().is_empty());
+}
+
+#[test]
+fn test_delete_tag_removes_tag() {
+    let (vault, _dir) = make_test_vault_with_dir();
+    let (mut state, _task) = State::new(vault.clone());
+    state.tags = vec![TagRow {
+        id: "t1".into(),
+        name: "urgent".into(),
+        color: 0,
+    }];
+    let _ = state.update(Message::StartDeleteTarget(DeleteTarget::Tag("t1".into())));
+    assert!(matches!(state.delete_target, Some(DeleteTarget::Tag(ref id)) if id == "t1"));
+    let _ = state.update(Message::ConfirmDeleteTarget);
+    let tags = vault.list_tags().unwrap();
+    assert!(tags.is_empty());
+}
+
+#[test]
+fn test_delete_collection_removes_collection() {
+    let vault = make_test_vault();
+    let (mut state, _task) = State::new(vault.clone());
+    state.collections = vec![CollectionRow {
+        id: "c1".into(),
+        name: "Work".into(),
+        icon: String::new(),
+        sort_order: 0,
+        parent_id: None,
+    }];
+    let _ = state.update(Message::StartDeleteTarget(DeleteTarget::Collection(
+        "c1".into(),
+    )));
+    let _ = state.update(Message::ConfirmDeleteTarget);
+    let collections = vault.list_collections().unwrap();
+    assert!(collections.is_empty());
 }
